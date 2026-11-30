@@ -236,6 +236,10 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
          * `employees.find(name === assignee || email === assignee)`.
          */
         responsaveis: List<String> = emptyList(),
+        // Texto, como no fio: ver `TaskSchedule.kt`. O lembrete e pessoal (o servidor guarda um por
+        // pessoa) e a duracao vai no formato que o `parseTaskDuration` do servidor le.
+        reminder: String = SEM_LEMBRETE,
+        duration: String = SEM_DURACAO,
     ) {
         val taskId = newId("task")
         // Teto de TRES, e ele e rigido do outro lado: o schema movel tem `.max(3)` em `assignees`
@@ -280,6 +284,9 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
             // servidor descartaria a recorrencia que o usuario acabou de escolher.
             recurrenceRule = recurrence.toServerRule(),
             recurrenceSeriesId = taskId.takeIf { recurrence != RecurrenceKind.None },
+            // Os tetos do schema movel (`max(200)` e `max(100)`): acima, a carga inteira e recusada.
+            reminder = reminder.trim().take(200),
+            duration = duration.trim().take(100),
         )
         update { copy(tasks = listOf(task) + tasks) }
         platform.playActionSound()
@@ -305,6 +312,9 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         novaRecorrencia: RecurrenceKind?,
         responsaveis: List<String>,
         escopoDaData: String? = null,
+        // Nulo = nao mexeu, e o valor atual volta intacto.
+        reminder: String? = null,
+        duration: String? = null,
     ) {
         val alvo = state.tasks.firstOrNull { it.id == taskId } ?: return
         if (!alvo.canEdit) return
@@ -319,7 +329,12 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
                             title, description, dueDate, dueTime, priority, assignment,
                             if (podeMudarChecklist) checklistLines else null,
                             novaRecorrencia, responsaveis, escopoDaData,
-                        )
+                        ).let { editada ->
+                            editada.copy(
+                                reminder = reminder?.trim()?.take(200) ?: editada.reminder,
+                                duration = duration?.trim()?.take(100) ?: editada.duration,
+                            )
+                        }
                     }
                 },
             )

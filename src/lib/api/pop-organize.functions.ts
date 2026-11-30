@@ -2332,14 +2332,24 @@ export const getInvitationPreview = createServerFn({ method: "POST" })
     const platform = await readDatabase();
     const found = findInvitationByToken(platform, hashToken(data.token));
     if (!found) throw createHttpError("Este convite é inválido ou expirou.", 410);
-    const invitedEmail = found.invitation.email.toLowerCase();
+    const invitedEmail = found.invitation.email.trim().toLowerCase();
     const context = resolveSessionContext(platform, await getSessionTokenHash());
     const signedInEmail = context?.account.email.toLowerCase();
+    // A pessoa sai da página para ler o código no e-mail e, ao voltar, a página costuma abrir do
+    // zero. Sem saber que já há um código válido, ela pedia outro, e o pedido novo invalida o que
+    // está no e-mail. Com isto a página volta direto no campo do código.
+    const codePending = platform.emailChallenges.some(
+      (challenge) =>
+        challenge.email === invitedEmail &&
+        !challenge.consumedAt &&
+        new Date(challenge.expiresAt).getTime() > Date.now(),
+    );
     return {
       companyName: found.workspace.company.name,
       maskedEmail: maskEmail(invitedEmail),
       signedInAsInvited: signedInEmail === invitedEmail,
       signedInAsOther: Boolean(signedInEmail) && signedInEmail !== invitedEmail,
+      codePending,
     };
   });
 

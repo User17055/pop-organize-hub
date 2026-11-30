@@ -42,10 +42,15 @@ function AcceptInvitationPage() {
     retry: false,
   });
 
+  const info = preview.data;
+  // Um código ainda válido (pedido antes de a pessoa sair para o e-mail) já basta para mostrar o
+  // campo: pedir outro invalidaria o que ela tem em mãos.
+  const showCodeForm = codeSent || Boolean(info?.codePending);
+
   const requestCode = useMutation({
     mutationFn: () => requestInvitationCode({ data: { token } }),
     onSuccess: () => {
-      setNotice(codeSent ? "Enviamos um código novo." : "");
+      setNotice(showCodeForm ? "Enviamos um código novo. Use o do e-mail mais recente." : "");
       setCodeSent(true);
     },
   });
@@ -65,7 +70,6 @@ function AcceptInvitationPage() {
     accept.mutate(true);
   }
 
-  const info = preview.data;
   const error = errorText(accept.error) || errorText(requestCode.error);
 
   return (
@@ -128,7 +132,7 @@ function AcceptInvitationPage() {
               </p>
             )}
 
-            {!codeSent ? (
+            {!showCodeForm ? (
               <button
                 type="button"
                 onClick={() => requestCode.mutate()}

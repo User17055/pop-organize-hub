@@ -2089,7 +2089,7 @@ private fun TaskDetailsDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            task.recurrence.label,
+                            task.resumoDaRecorrencia(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -4765,6 +4765,48 @@ private fun SettingsScreen(store: PopStore, platform: PopPlatformServices) {
     }
 }
 
+/**
+ * Os dias da semana de uma regra "Diária" (os que ela pula) ou "Semanal" (os que ela repete), como o
+ * `WeekDayPicker` do Android. Chips com o nome do dia, iguais aos de Recorrencia logo acima.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SeletorDeDias(regra: RecurrenceKind, dias: Set<String>, onChange: (Set<String>) -> Unit) {
+    val pular = regra == RecurrenceKind.Daily
+    val rotulos = mapOf(
+        "S" to "Seg", "T" to "Ter", "Q" to "Qua", "Q2" to "Qui", "S2" to "Sex", "Sá" to "Sáb", "D" to "Dom",
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(if (pular) "Não repetir nestes dias" else "Repetir nestes dias", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CODIGOS_DOS_DIAS.forEach { dia ->
+            val marcado = dia in dias
+            FilterChip(
+                selected = marcado,
+                onClick = {
+                    val novos = if (marcado) dias - dia else dias + dia
+                    // Diária sem nenhum dia nao e regra: o setimo toque fica sem efeito, como no Android.
+                    if (!pular || novos.size < CODIGOS_DOS_DIAS.size) onChange(novos)
+                },
+                label = { Text(rotulos[dia].orEmpty(), fontSize = 10.sp) },
+            )
+        }
+    }
+    Text(
+        when {
+            pular && dias.isEmpty() -> "Repete todos os dias."
+            pular -> "Repete todos os dias, exceto ${nomesDosDias(dias)}."
+            dias.isEmpty() -> "Sem dia marcado, repete no dia da semana da data."
+            else -> "Repete toda semana: ${nomesDosDias(dias)}."
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 11.sp,
+    )
+}
+
 // FlowRow no lugar de Row nas fileiras de opcao. Nao e ajuste de estetica: Row simples nao quebra
 // linha nem rola, entao o que nao coubesse na largura era CORTADO e ficava inalcancavel. Com cinco
 // valores em RecurrenceKind, so tres apareciam -- nao havia como criar tarefa mensal nem anual pelo
@@ -4815,7 +4857,13 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
         )
     val recorrenciaInicial = if (regraEspecial) null else existing?.recurrence ?: RecurrenceKind.None
     var recurrence by remember { mutableStateOf(recorrenciaInicial) }
-    val recorrenciaMudou = existing != null && recurrence != null && recurrence != recorrenciaInicial
+    // Os dias da regra: em "Diária" os que ela PULA, em "Semanal" os que ela REPETE. Regra especial
+    // abre sem dias, porque ali o seletor so aparece se a pessoa escolher outra regra.
+    val diasIniciais = if (recorrenciaInicial == null) emptySet() else existing?.diasDaRegra().orEmpty()
+    var diasDaRepeticao by remember { mutableStateOf(diasIniciais) }
+    // Mudar so os dias tambem e regra nova: o servidor divide a serie a partir desta ocorrencia.
+    val recorrenciaMudou = existing != null && recurrence != null &&
+        (recurrence != recorrenciaInicial || diasDaRepeticao != diasIniciais)
     val podeRecorrencia = existing?.canManageRecurrence != false
     val podeMover = existing == null || existing.canMove || existing.canAssign
     val podeAtribuir = existing?.canAssign != false
@@ -4866,6 +4914,7 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                 novaRecorrencia = recurrence.takeIf { recorrenciaMudou },
                 responsaveis = responsaveis,
                 escopoDaData = escopoDaData,
+                novosDias = diasDaRepeticao,
                 reminder = lembrete.takeIf { it != lembreteInicial },
                 duration = rotuloDaDuracao(duracao).takeIf { duracao != duracaoInicial },
             )
@@ -5052,10 +5101,24 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                             RecurrenceKind.entries.forEach {
                                 FilterChip(
                                     selected = recurrence == it,
-                                    onClick = { recurrence = it },
+                                    onClick = {
+                                        // Os dias de uma regra nao valem para a outra (pular x repetir).
+                                        if (it != recurrence) {
+                                            diasDaRepeticao = if (it == recorrenciaInicial) diasIniciais else emptySet()
+                                        }
+                                        recurrence = it
+                                    },
                                     label = { Text(it.label, fontSize = 10.sp) },
                                 )
                             }
+                        }
+                        val regraComDias = recurrence
+                        if (regraComDias == RecurrenceKind.Daily || regraComDias == RecurrenceKind.Weekly) {
+                            SeletorDeDias(
+                                regra = regraComDias,
+                                dias = diasDaRepeticao,
+                                onChange = { diasDaRepeticao = it },
+                            )
                         }
                         // O mesmo aviso do painel (`task-detail-drawer.tsx`): a regra nova nao apaga
                         // o que ja passou, e sem dizer isso a pessoa espera que apague.
@@ -5202,6 +5265,7 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                             assignment = assignment,
                             checklistTitles = checklistText.lines(),
                             recurrence = recurrence ?: RecurrenceKind.None,
+                            diasDaRepeticao = diasDaRepeticao,
                             responsaveis = responsaveis,
                             reminder = lembrete,
                             duration = rotuloDaDuracao(duracao),

@@ -227,6 +227,8 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         assignment: AssignmentTarget,
         checklistTitles: List<String> = emptyList(),
         recurrence: RecurrenceKind = RecurrenceKind.None,
+        // Os dias marcados no editor, com os codigos do fio (`CODIGOS_DOS_DIAS`). Ver `detalheDosDias`.
+        diasDaRepeticao: Collection<String> = emptyList(),
         /**
          * Nomes de quem responde pela tarefa, DENTRO do alvo.
          *
@@ -236,6 +238,10 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
          * `employees.find(name === assignee || email === assignee)`.
          */
         responsaveis: List<String> = emptyList(),
+        // Texto, como no fio: ver `TaskSchedule.kt`. O lembrete e pessoal (o servidor guarda um por
+        // pessoa) e a duracao vai no formato que o `parseTaskDuration` do servidor le.
+        reminder: String = SEM_LEMBRETE,
+        duration: String = SEM_DURACAO,
     ) {
         val taskId = newId("task")
         // Teto de TRES, e ele e rigido do outro lado: o schema movel tem `.max(3)` em `assignees`
@@ -279,7 +285,11 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
             // Sem preencher a regra crua aqui, a tarefa nasceria com o default "Nao repetir" e o
             // servidor descartaria a recorrencia que o usuario acabou de escolher.
             recurrenceRule = recurrence.toServerRule(),
+            recurrenceDetail = detalheDosDias(recurrence, diasDaRepeticao),
             recurrenceSeriesId = taskId.takeIf { recurrence != RecurrenceKind.None },
+            // Os tetos do schema movel (`max(200)` e `max(100)`): acima, a carga inteira e recusada.
+            reminder = reminder.trim().take(200),
+            duration = duration.trim().take(100),
         )
         update { copy(tasks = listOf(task) + tasks) }
         platform.playActionSound()
@@ -305,6 +315,11 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         novaRecorrencia: RecurrenceKind?,
         responsaveis: List<String>,
         escopoDaData: String? = null,
+        // Os dias da regra nova; so contam junto com `novaRecorrencia`.
+        novosDias: Collection<String> = emptyList(),
+        // Nulo = nao mexeu, e o valor atual volta intacto.
+        reminder: String? = null,
+        duration: String? = null,
     ) {
         val alvo = state.tasks.firstOrNull { it.id == taskId } ?: return
         if (!alvo.canEdit) return
@@ -318,8 +333,13 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
                         task.comEdicao(
                             title, description, dueDate, dueTime, priority, assignment,
                             if (podeMudarChecklist) checklistLines else null,
-                            novaRecorrencia, responsaveis, escopoDaData,
-                        )
+                            novaRecorrencia, novosDias, responsaveis, escopoDaData,
+                        ).let { editada ->
+                            editada.copy(
+                                reminder = reminder?.trim()?.take(200) ?: editada.reminder,
+                                duration = duration?.trim()?.take(100) ?: editada.duration,
+                            )
+                        }
                     }
                 },
             )
@@ -1085,6 +1105,58 @@ internal fun ApiTask.toPopTask(kind: WorkspaceKind, companyId: String?) = PopTas
 /** Resultado de `linkDoAnexoDoPainel`: o endereco para abrir, ou a mensagem para mostrar. */
 internal data class LinkDeAnexo(val url: String? = null, val erro: String? = null)
 
+/**
+ * Os dias da semana como atravessam o fio, de segunda a domingo: os mesmos `dayTokens` do servidor
+ * (`mobile-api.server.ts`) e o mesmo `dayOrder` do app Android.
+ */
+internal val CODIGOS_DOS_DIAS = listOf("S", "T", "Q", "Q2", "S2", "Sá", "D")
+
+/**
+ * O `recurrenceDetail` de uma regra escolhida no editor. A mesma palavra do fio tem sentidos opostos:
+ * em "Diária" lista os dias que a serie PULA, em "Semanal" os dias em que ela REPETE (o servidor
+ * converte em `excludedWeekDays` e `weekDays`). Nas outras regras vai vazio, e o servidor cai no
+ * dia da data ("Mensal" leria o texto como dia do mes).
+ *
+ * "Diária" nunca pula os sete dias: o painel recusa mais de seis (`excludedWeekDays.max(6)`) e a
+ * serie nao teria dia nenhum. O editor ja impede; aqui, sete viram "todos os dias".
+ */
+internal fun detalheDosDias(regra: RecurrenceKind, dias: Collection<String>): String {
+    val escolhidos = CODIGOS_DOS_DIAS.filter { it in dias }
+    return when (regra) {
+        RecurrenceKind.Daily -> if (escolhidos.size >= CODIGOS_DOS_DIAS.size) "" else escolhidos.joinToString(",")
+        RecurrenceKind.Weekly -> escolhidos.joinToString(",")
+        else -> ""
+    }
+}
+
+/** Os dias de uma tarefa que ja existe, lidos do fio; so "Diária" e "Semanal" os tem. */
+internal fun PopTask.diasDaRegra(): Set<String> =
+    if (recurrence == RecurrenceKind.Daily || recurrence == RecurrenceKind.Weekly) {
+        recurrenceDetail.split(",").map { it.trim() }.filter { it in CODIGOS_DOS_DIAS }.toSet()
+    } else {
+        emptySet()
+    }
+
+private val nomesCurtosDosDias = mapOf(
+    "S" to "seg", "T" to "ter", "Q" to "qua", "Q2" to "qui", "S2" to "sex", "Sá" to "sáb", "D" to "dom",
+)
+
+/** "seg, qua e sex", na ordem da semana. */
+internal fun nomesDosDias(dias: Collection<String>): String {
+    val nomes = CODIGOS_DOS_DIAS.filter { it in dias }.mapNotNull { nomesCurtosDosDias[it] }
+    return if (nomes.size <= 1) nomes.joinToString("") else nomes.dropLast(1).joinToString(", ") + " e " + nomes.last()
+}
+
+/** Como a regra aparece no detalhe: "Diária, exceto sáb e dom", "Semanal: seg e qua". */
+internal fun PopTask.resumoDaRecorrencia(): String {
+    val dias = diasDaRegra()
+    return when {
+        dias.isEmpty() -> recurrence.label
+        recurrence == RecurrenceKind.Daily -> "Diária, exceto ${nomesDosDias(dias)}"
+        else -> "Semanal: ${nomesDosDias(dias)}"
+    }
+}
+
 /** O alcance de uma mudanca de data, com as mesmas palavras do `dateMoveScope` no servidor. */
 internal const val DATA_SO_ESTA = "this"
 internal const val DATA_E_SEGUINTES = "following"
@@ -1113,6 +1185,7 @@ private fun PopTask.comEdicao(
     novoAlvo: AssignmentTarget,
     linhasDoChecklist: List<String>?,
     novaRecorrencia: RecurrenceKind?,
+    novosDias: Collection<String>,
     novosResponsaveis: List<String>,
     escopoDaData: String?,
 ): PopTask {
@@ -1140,7 +1213,7 @@ private fun PopTask.comEdicao(
         comResponsaveis.copy(
             recurrence = novaRecorrencia,
             recurrenceRule = novaRecorrencia.toServerRule(),
-            recurrenceDetail = "",
+            recurrenceDetail = detalheDosDias(novaRecorrencia, novosDias),
             recurrenceInterval = 1,
             recurrenceEndMode = "Nunca",
             recurrenceEndValue = "",

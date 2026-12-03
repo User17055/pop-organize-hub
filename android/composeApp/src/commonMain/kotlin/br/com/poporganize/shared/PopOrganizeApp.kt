@@ -2057,15 +2057,19 @@ private fun TaskDetailsDialog(
                         )
                     }
                 }
-                if (task.reminder.isNotBlank() && task.reminder != "Sem lembrete") {
+                // So lembrete que toca: "Sem notificacao" (o desligado do Android) aparecia aqui como
+                // se fosse um lembrete.
+                if (lembreteLigado(task.reminder)) {
                     Text(
-                        "Lembrete: ${task.reminder}",
+                        "Lembrete: ${task.reminder.trim()}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (task.duration.isNotBlank() && task.duration != "Sem duração") {
+                if (task.duration.isNotBlank() && task.duration != SEM_DURACAO) {
+                    val horarios = horariosDaTarefa(task)
+                    val termino = horarios.singleOrNull()?.let { terminoDaTarefa(it, task.duration) }
                     Text(
-                        "Duração: ${task.duration}",
+                        "Duração: ${task.duration}" + (termino?.let { " · termina às $it" } ?: ""),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -2085,7 +2089,7 @@ private fun TaskDetailsDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            task.recurrence.label,
+                            task.resumoDaRecorrencia(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -4761,6 +4765,48 @@ private fun SettingsScreen(store: PopStore, platform: PopPlatformServices) {
     }
 }
 
+/**
+ * Os dias da semana de uma regra "Diária" (os que ela pula) ou "Semanal" (os que ela repete), como o
+ * `WeekDayPicker` do Android. Chips com o nome do dia, iguais aos de Recorrencia logo acima.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SeletorDeDias(regra: RecurrenceKind, dias: Set<String>, onChange: (Set<String>) -> Unit) {
+    val pular = regra == RecurrenceKind.Daily
+    val rotulos = mapOf(
+        "S" to "Seg", "T" to "Ter", "Q" to "Qua", "Q2" to "Qui", "S2" to "Sex", "Sá" to "Sáb", "D" to "Dom",
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(if (pular) "Não repetir nestes dias" else "Repetir nestes dias", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CODIGOS_DOS_DIAS.forEach { dia ->
+            val marcado = dia in dias
+            FilterChip(
+                selected = marcado,
+                onClick = {
+                    val novos = if (marcado) dias - dia else dias + dia
+                    // Diária sem nenhum dia nao e regra: o setimo toque fica sem efeito, como no Android.
+                    if (!pular || novos.size < CODIGOS_DOS_DIAS.size) onChange(novos)
+                },
+                label = { Text(rotulos[dia].orEmpty(), fontSize = 10.sp) },
+            )
+        }
+    }
+    Text(
+        when {
+            pular && dias.isEmpty() -> "Repete todos os dias."
+            pular -> "Repete todos os dias, exceto ${nomesDosDias(dias)}."
+            dias.isEmpty() -> "Sem dia marcado, repete no dia da semana da data."
+            else -> "Repete toda semana: ${nomesDosDias(dias)}."
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 11.sp,
+    )
+}
+
 // FlowRow no lugar de Row nas fileiras de opcao. Nao e ajuste de estetica: Row simples nao quebra
 // linha nem rola, entao o que nao coubesse na largura era CORTADO e ficava inalcancavel. Com cinco
 // valores em RecurrenceKind, so tres apareciam -- nao havia como criar tarefa mensal nem anual pelo
@@ -4787,6 +4833,22 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
     // Uma serie com varios horarios guarda tudo em `recurrenceTimes`, e e ele que a agenda usa. O
     // `dueTime` e so o primeiro: mudar aqui nao mudaria o que aparece na tela.
     val horariosDaSerie = existing?.recurrenceTimes.orEmpty().filter { it.isNotBlank() }
+    // A1: lembrete e duracao (contas em `TaskSchedule.kt`). Os dois so vao na edicao se a pessoa
+    // mexeu: um lembrete que o app nao entende abre como "Sem lembrete" no seletor, e reenviar isso
+    // sem toque apagaria o valor que outro aparelho gravou.
+    val lembreteInicial = lembreteNormalizado(existing?.reminder ?: SEM_LEMBRETE)
+    var lembrete by remember { mutableStateOf(lembreteInicial) }
+    // Tarefa nova com hora nasce com "No horario" (decisao de produto, 27/11), a nao ser que a
+    // pessoa ja tenha escolhido outro lembrete antes de escolher a hora.
+    var lembreteEscolhido by remember { mutableStateOf(false) }
+    val duracaoInicial = duracaoEmMinutos(existing?.duration.orEmpty())
+    var duracao by remember { mutableStateOf(duracaoInicial) }
+    var mostrarSeletorDeLembrete by remember { mutableStateOf(false) }
+    var mostrarSeletorDeTermino by remember { mutableStateOf(false) }
+    // O termino conta a partir do unico horario da tarefa. Serie com varios horarios nao tem um
+    // inicio so, entao ali a duracao fica como esta (o painel a edita).
+    val inicio = if (horariosDaSerie.size == 1) horariosDaSerie.first() else dueTime
+    val podeTermino = horariosDaSerie.size <= 1 && horaParaHoraMinuto(inicio) != null
     // O enum so desenha quatro cadencias simples. "A cada 2 semanas" ou "Personalizada" nao tem chip
     // que as represente, entao nenhum aparece marcado e a regra so muda se a pessoa escolher outra.
     val regraEspecial = existing != null && (
@@ -4795,7 +4857,13 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
         )
     val recorrenciaInicial = if (regraEspecial) null else existing?.recurrence ?: RecurrenceKind.None
     var recurrence by remember { mutableStateOf(recorrenciaInicial) }
-    val recorrenciaMudou = existing != null && recurrence != null && recurrence != recorrenciaInicial
+    // Os dias da regra: em "Diária" os que ela PULA, em "Semanal" os que ela REPETE. Regra especial
+    // abre sem dias, porque ali o seletor so aparece se a pessoa escolher outra regra.
+    val diasIniciais = if (recorrenciaInicial == null) emptySet() else existing?.diasDaRegra().orEmpty()
+    var diasDaRepeticao by remember { mutableStateOf(diasIniciais) }
+    // Mudar so os dias tambem e regra nova: o servidor divide a serie a partir desta ocorrencia.
+    val recorrenciaMudou = existing != null && recurrence != null &&
+        (recurrence != recorrenciaInicial || diasDaRepeticao != diasIniciais)
     val podeRecorrencia = existing?.canManageRecurrence != false
     val podeMover = existing == null || existing.canMove || existing.canAssign
     val podeAtribuir = existing?.canAssign != false
@@ -4846,6 +4914,9 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                 novaRecorrencia = recurrence.takeIf { recorrenciaMudou },
                 responsaveis = responsaveis,
                 escopoDaData = escopoDaData,
+                novosDias = diasDaRepeticao,
+                reminder = lembrete.takeIf { it != lembreteInicial },
+                duration = rotuloDaDuracao(duracao).takeIf { duracao != duracaoInicial },
             )
         }
         onDismiss()
@@ -4929,6 +5000,68 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                         )
                     }
                 }
+                // A1. Os dois campos seguem o padrao de Data e Hora: tocar abre um seletor, e a camada
+                // clicavel vai por cima porque `readOnly` ainda captura o toque.
+                if (horariosDaSerie.size <= 1) {
+                    item {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = terminoDaTarefa(inicio, rotuloDaDuracao(duracao)).orEmpty(),
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = podeTermino,
+                                singleLine = true,
+                                label = { Text("Término") },
+                                placeholder = { Text("Sem término") },
+                                supportingText = {
+                                    Text(
+                                        when {
+                                            duracao != null -> "Duração: ${rotuloDaDuracao(duracao)}"
+                                            !podeTermino -> "Escolha a hora para definir o término."
+                                            else -> "Opcional."
+                                        },
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (podeTermino) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clickable { mostrarSeletorDeTermino = true },
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = lembrete,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("Lembrete") },
+                            leadingIcon = { Icon(Icons.Rounded.NotificationsActive, null) },
+                            supportingText = {
+                                Text(
+                                    when {
+                                        !lembreteLigado(lembrete) -> "O iPhone não avisa esta tarefa."
+                                        inicio.isBlank() && horariosDaSerie.isEmpty() ->
+                                            "Escolha a hora para o lembrete tocar."
+                                        else -> "Vale só para você."
+                                    },
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable { mostrarSeletorDeLembrete = true },
+                        )
+                    }
+                }
                 // Sem poder mexer na regra nao ha o que perguntar ao salvar, mas a pessoa precisa saber.
                 if (ehRecorrente && dataMudou && !podeRecorrencia) {
                     item {
@@ -4968,10 +5101,24 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                             RecurrenceKind.entries.forEach {
                                 FilterChip(
                                     selected = recurrence == it,
-                                    onClick = { recurrence = it },
+                                    onClick = {
+                                        // Os dias de uma regra nao valem para a outra (pular x repetir).
+                                        if (it != recurrence) {
+                                            diasDaRepeticao = if (it == recorrenciaInicial) diasIniciais else emptySet()
+                                        }
+                                        recurrence = it
+                                    },
                                     label = { Text(it.label, fontSize = 10.sp) },
                                 )
                             }
+                        }
+                        val regraComDias = recurrence
+                        if (regraComDias == RecurrenceKind.Daily || regraComDias == RecurrenceKind.Weekly) {
+                            SeletorDeDias(
+                                regra = regraComDias,
+                                dias = diasDaRepeticao,
+                                onChange = { diasDaRepeticao = it },
+                            )
                         }
                         // O mesmo aviso do painel (`task-detail-drawer.tsx`): a regra nova nao apaga
                         // o que ja passou, e sem dizer isso a pessoa espera que apague.
@@ -5118,7 +5265,10 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                             assignment = assignment,
                             checklistTitles = checklistText.lines(),
                             recurrence = recurrence ?: RecurrenceKind.None,
+                            diasDaRepeticao = diasDaRepeticao,
                             responsaveis = responsaveis,
+                            reminder = lembrete,
+                            duration = rotuloDaDuracao(duracao),
                         )
                         onDismiss()
                     } else if (ehRecorrente && dataMudou && !recorrenciaMudou && podeRecorrencia) {
@@ -5221,18 +5371,139 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
             text = { TimeInput(state = estadoDaHora) },
             confirmButton = {
                 Button(onClick = {
+                    if (existing == null && dueTime.isBlank() && !lembreteEscolhido) {
+                        lembrete = LEMBRETE_NO_HORARIO
+                    }
                     dueTime = horaFormatada(estadoDaHora.hour, estadoDaHora.minute)
                     mostrarSeletorDeHora = false
                 }) { Text("Definir") }
             },
             // Sem isto nao haveria como TIRAR uma hora ja escolhida: o campo deixou de ser
-            // digitavel, entao apagar tem de ser uma acao propria.
+            // digitavel, entao apagar tem de ser uma acao propria. A duracao sai junto, como no
+            // Android: sem inicio nao ha termino.
             dismissButton = {
                 TextButton(onClick = {
                     dueTime = ""
+                    duracao = null
                     mostrarSeletorDeHora = false
                 }) { Text("Sem hora") }
             },
+        )
+    }
+
+    if (mostrarSeletorDeTermino) {
+        // Abre no termino atual; sem ele, uma hora depois do inicio, que e o palpite mais comum.
+        val (hi, mi) = horaParaHoraMinuto(inicio) ?: (8 to 0)
+        val fimAtual = hi * 60 + mi + (duracao ?: 60)
+        val estadoDoTermino = rememberTimePickerState(
+            initialHour = (fimAtual % 1440) / 60,
+            initialMinute = fimAtual % 60,
+            is24Hour = true,
+        )
+        val minutosEscolhidos = duracaoPeloTermino(inicio, horaFormatada(estadoDoTermino.hour, estadoDoTermino.minute))
+        AlertDialog(
+            onDismissRequest = { mostrarSeletorDeTermino = false },
+            title = { Text("Término") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TimeInput(state = estadoDoTermino)
+                    Text(
+                        when {
+                            minutosEscolhidos == null -> "O término precisa ser diferente do início."
+                            hi * 60 + mi + minutosEscolhidos >= 1440 ->
+                                "Termina no dia seguinte · ${rotuloDaDuracao(minutosEscolhidos)}"
+                            else -> "Duração: ${rotuloDaDuracao(minutosEscolhidos)}"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = minutosEscolhidos != null,
+                    onClick = {
+                        duracao = minutosEscolhidos
+                        mostrarSeletorDeTermino = false
+                    },
+                ) { Text("Definir") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    duracao = null
+                    mostrarSeletorDeTermino = false
+                }) { Text("Sem término") }
+            },
+        )
+    }
+
+    if (mostrarSeletorDeLembrete) {
+        val ehPersonalizado = lembrete !in opcoesDeLembrete
+        var personalizando by remember { mutableStateOf(ehPersonalizado) }
+        // Quantidade so com digitos: aqui o teclado numerico do iPhone serve, porque nao ha
+        // dois-pontos nem virgula para digitar (ao contrario do campo de hora antigo).
+        var quantidade by remember { mutableStateOf("") }
+        var unidade by remember { mutableStateOf("minuto") }
+        val escolher: (String) -> Unit = { escolhido ->
+            lembrete = escolhido
+            lembreteEscolhido = true
+            mostrarSeletorDeLembrete = false
+        }
+        AlertDialog(
+            onDismissRequest = { mostrarSeletorDeLembrete = false },
+            title = { Text("Lembrete") },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(opcoesDeLembrete) { opcao ->
+                        FilterChip(
+                            selected = !personalizando && lembrete == opcao,
+                            onClick = { escolher(opcao) },
+                            label = { Text(opcao) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = personalizando,
+                            onClick = { personalizando = true },
+                            label = { Text(if (ehPersonalizado && !personalizando) lembrete else "Personalizado") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (personalizando) {
+                        item {
+                            OutlinedTextField(
+                                value = quantidade,
+                                onValueChange = { novo -> quantidade = novo.filter(Char::isDigit).take(3) },
+                                singleLine = true,
+                                label = { Text("Quanto antes") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        item {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("minuto" to "Minutos", "hora" to "Horas", "dia" to "Dias").forEach { (valor, rotulo) ->
+                                    FilterChip(
+                                        selected = unidade == valor,
+                                        onClick = { unidade = valor },
+                                        label = { Text(rotulo, fontSize = 11.sp) },
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            val n = quantidade.toIntOrNull()
+                            Button(
+                                enabled = n != null && n > 0 && lembreteLigado(lembretePersonalizado(n, unidade)),
+                                onClick = { n?.let { escolher(lembretePersonalizado(it, unidade)) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(n?.takeIf { it > 0 }?.let { lembretePersonalizado(it, unidade) } ?: "Usar este") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { mostrarSeletorDeLembrete = false }) { Text("Fechar") } },
         )
     }
 }

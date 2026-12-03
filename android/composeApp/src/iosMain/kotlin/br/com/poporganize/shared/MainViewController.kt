@@ -9,7 +9,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.datetime.Clock
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -262,7 +261,7 @@ private object IosPlatformServices : PopPlatformServices {
             val task = pair.first
             val moment = pair.second
             val content = UNMutableNotificationContent().apply {
-                setTitle(if (owner.isBlank()) "Pop Organize" else "$owner, chegou a hora")
+                setTitle(tituloDoAviso(owner, antecedenciaDoLembrete(task.reminder) ?: 0))
                 setBody(task.title.ifBlank { "Você tem uma atividade agendada." })
                 // O som personalizado exige CAF/AIFF/WAV; pop_notification.mp3 nao serve aqui.
                 setSound(UNNotificationSound.defaultSound)
@@ -288,18 +287,12 @@ private object IosPlatformServices : PopPlatformServices {
         }
     }
 
-    /** `recurrenceTimes` vence o `dueTime`, como na agenda: tarefa do painel so tem o primeiro. */
-    private fun scheduledAt(task: PopTask): List<LocalDateTime> {
-        val date = runCatching { LocalDate.parse(task.dueDate) }.getOrNull() ?: return emptyList()
-        val horarios = task.recurrenceTimes.filter { it.isNotBlank() }.ifEmpty { listOf(task.dueTime) }
-        return horarios.mapNotNull { horario ->
-            val parts = horario.trim().split(":")
-            val hour = parts.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
-            val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
-            if (hour !in 0..23 || minute !in 0..59) return@mapNotNull null
-            LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, hour, minute)
-        }
-    }
+    /**
+     * A conta mora no commonMain (`momentosDoAviso`), onde a previa a exercita. Ate o A1 isto tocava
+     * TODA tarefa com horario, na hora exata, e nem lia o lembrete; o Android so toca com lembrete,
+     * na hora menos a antecedencia. Regra do Android, adotada em 27/11.
+     */
+    private fun scheduledAt(task: PopTask): List<LocalDateTime> = momentosDoAviso(task)
 
     override fun observeForeground(onForeground: () -> Unit) {
         // Registrado uma unica vez: o observador vive tanto quanto o processo, como o proprio

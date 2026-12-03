@@ -51,6 +51,7 @@ import { hasPermission, isAdminUser, resolvePermissionSet } from "@/lib/permissi
 import { useTaskAlerts } from "@/hooks/use-task-alerts";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { PopDock } from "@/components/pop-launcher";
+import { canUsePop } from "@/lib/pop-access";
 import { BottomTabBar } from "@/components/bottom-tab-bar";
 import { isNavItemActive, navItemKey, type NavItem } from "@/components/nav-items";
 import { TaskOrganizerSheet } from "@/components/task-organizer-sheet";
@@ -266,7 +267,7 @@ export function AppShell({
     employees: data?.employees ?? [],
     permissionGroups: data?.permissionGroups ?? [],
   });
-  const canCreateTask = hasPermission(permissionSet, "tasks.create");
+  const canOpenPop = data ? canUsePop(data) : false;
   const visibleNav = nav.filter((item) => {
     if (
       data?.company.kind === "personal" &&
@@ -1089,7 +1090,7 @@ export function AppShell({
         onInstall={() => void installWebApp()}
       />
 
-      {canCreateTask && <PopDock />}
+      {canOpenPop && <PopDock />}
 
       <Toaster position="top-center" closeButton richColors />
       <ScrollBoundaryEffect />

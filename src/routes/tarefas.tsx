@@ -17,6 +17,7 @@ import type { PermissionKey, TargetType, Task, TaskStatus, WorkspaceData } from 
 import { unassignedResponsibleLabel } from "@/lib/domain";
 import { getTaskPermissions } from "@/lib/permissions";
 import { hasPermission, isAdminUser, resolvePermissionSet } from "@/lib/permission-groups";
+import { canUsePop } from "@/lib/pop-access";
 import { getMyTaskLink, type MyTaskLink, type MyTaskOrigin } from "@/lib/my-tasks";
 import { countOverdue, isTaskOpen, isTaskOverdue } from "@/lib/task-justification";
 import {
@@ -626,6 +627,7 @@ function TasksPage() {
       hasPermission(permissionSet, key),
     );
   const canCreateTask = hasPermission(permissionSet, "tasks.create");
+  const canOpenPop = canUsePop({ company, currentUser, employees, permissionGroups });
   const isPersonalWorkspace = company.kind === "personal";
   const showResponsible = canSeePeopleContext && !isPersonalWorkspace;
   const selectedTask = selectedTaskId ? tasks.find((task) => task.id === selectedTaskId) : null;
@@ -926,13 +928,15 @@ function TasksPage() {
       actions={
         canCreateTask ? (
           <div className="hidden items-center gap-2 lg:flex">
-            <button
-              onClick={() => openPopAssistant()}
-              className="inline-flex h-11 items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-4 text-sm font-bold text-primary transition hover:-translate-y-0.5 hover:bg-primary/15"
-            >
-              <Sparkles className="h-4 w-4" />
-              Criar com a Pop
-            </button>
+            {canOpenPop && (
+              <button
+                onClick={() => openPopAssistant()}
+                className="inline-flex h-11 items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-4 text-sm font-bold text-primary transition hover:-translate-y-0.5 hover:bg-primary/15"
+              >
+                <Sparkles className="h-4 w-4" />
+                Criar com a Pop
+              </button>
+            )}
             <button
               onClick={openForm}
               className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-5 text-sm font-bold text-primary-foreground shadow-sm transition hover:-translate-y-0.5 hover:bg-primary/90"
@@ -1469,14 +1473,16 @@ function TasksPage() {
             </div>
             {canCreateTask && (
               <>
-                <button
-                  onClick={() => openPopAssistant()}
-                  className="pressable inline-flex h-12 shrink-0 items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 text-sm font-bold text-primary transition hover:bg-primary/15 lg:hidden"
-                  aria-label="Criar com a Pop"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span className="hidden sm:inline">Pop</span>
-                </button>
+                {canOpenPop && (
+                  <button
+                    onClick={() => openPopAssistant()}
+                    className="pressable inline-flex h-12 shrink-0 items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 text-sm font-bold text-primary transition hover:bg-primary/15 lg:hidden"
+                    aria-label="Criar com a Pop"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span className="hidden sm:inline">Pop</span>
+                  </button>
+                )}
                 <button
                   onClick={openForm}
                   className="pressable inline-flex h-12 shrink-0 items-center gap-2 rounded-full bg-primary px-3.5 text-sm font-bold text-primary-foreground shadow-sm transition hover:bg-primary/90 sm:px-4 lg:hidden"

@@ -3352,7 +3352,6 @@ private fun PopMainContent(
     val navigationScope = rememberCoroutineScope()
     var destination by remember { mutableStateOf(PopDestination.Dashboard) }
     var showMoreSheet by remember { mutableStateOf(false) }
-    var showPopAssistant by remember(sessionAccountId) { mutableStateOf(false) }
     var showSyncReview by remember(sessionAccountId) { mutableStateOf(false) }
     var syncReviewWorkspace by remember(sessionAccountId) { mutableStateOf("") }
     var syncReviewEntries by remember(sessionAccountId) { mutableStateOf(emptyList<SyncReviewEntry>()) }
@@ -3987,7 +3986,6 @@ private fun PopMainContent(
                 PopBottomBar(
                     selected = destination,
                     showCalendar = canViewCalendar,
-                    onPop = if (workSpace == WorkSpace.Company && isTaskAdmin && !sessionApiToken.isNullOrBlank()) ({ showPopAssistant = true }) else null,
                     onSelect = { selectedDestination ->
                         if (selectedDestination == PopDestination.More) {
                             showMoreSheet = true
@@ -4274,19 +4272,6 @@ private fun PopMainContent(
                     )
                 }
             }
-    }
-
-    if (showPopAssistant && workSpace == WorkSpace.Company && isTaskAdmin && !sessionApiToken.isNullOrBlank()) {
-        val popWorkspaceId = if (workSpace == WorkSpace.Company) companyIds.getOrNull(selectedCompanyIndex).orEmpty() else ""
-        key(sessionApiToken, popWorkspaceId) {
-            PopAssistantDialog(
-                token = sessionApiToken,
-                workspaceId = popWorkspaceId,
-                workspaceName = if (workSpace == WorkSpace.Company) companyNames.getOrNull(selectedCompanyIndex).orEmpty() else "Meu espaço",
-                onCreated = { navigationScope.launch { refreshRemoteTasks(showFeedback = false) } },
-                onDismiss = { showPopAssistant = false },
-            )
-        }
     }
 
     if (showSyncReview) {
@@ -5489,6 +5474,19 @@ private fun SectionTitle(title: String, action: String? = null, onAction: (() ->
     }
 }
 
+private fun isTaskDestinationSelected(type: String, targetId: String, targetLabel: String): Boolean =
+    targetLabel.isNotBlank() && when (type) {
+        "company" -> true
+        "user", "department", "group" -> targetId.isNotBlank()
+        else -> false
+    }
+
+@Composable
+private fun AssignmentChoiceMark(selected: Boolean) {
+    Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+        if (selected) Icon(Icons.Rounded.Check, "Selecionado", tint = PopText, modifier = Modifier.size(20.dp))
+    }
+}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AssignmentSelector(
@@ -5503,6 +5501,9 @@ private fun AssignmentSelector(
     onChange: (type: String, targetId: String, targetLabel: String, responsibles: Set<String>) -> Unit,
     forceOpen: Boolean = false,
     plain: Boolean = false,
+    showField: Boolean = true,
+    confirmLabel: String = "Concluir",
+    onConfirm: () -> Unit = {},
     onSheetClosed: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -5523,7 +5524,7 @@ private fun AssignmentSelector(
         else -> "$typeLabel • $targetLabel • ${responsibleNames.size} responsáveis"
     }
 
-    Surface(
+    if (showField) Surface(
         onClick = { expanded = true },
         color = if (plain) Color.Transparent else PopSurface,
         shape = if (plain) RoundedCornerShape(0.dp) else RoundedCornerShape(14.dp),
@@ -5564,13 +5565,36 @@ private fun AssignmentSelector(
     }
 
     if (expanded) {
-        var contentEntered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { contentEntered = true }
-        val entranceProgress by animateFloatAsState(
-            targetValue = if (contentEntered) 1f else 0f,
-            animationSpec = tween(260, easing = FastOutSlowInEasing),
-            label = "assignmentSheetEntrance",
-        )
+        var step by remember { mutableIntStateOf(0) }
+        var specifyResponsible by remember { mutableStateOf(responsibleNames.isNotEmpty()) }
+        val scrollState = rememberScrollState()
+        LaunchedEffect(step) { scrollState.scrollTo(0) }
+        val destinationSelected = isTaskDestinationSelected(assignmentType, targetId, targetLabel)
+        val eligibleMembers = when (assignmentType) {
+            "department" -> members.filter { it.sectorId == targetId || it.sector == targetLabel }
+            "group" -> {
+                val selectedGroup = groups.firstOrNull { it.id == targetId || it.name == targetLabel }
+                members.filter { member -> selectedGroup != null &&
+                    (member.id in selectedGroup.memberIds || selectedGroup.id in member.groupIds) }
+            }
+            else -> members
+        }
+        val stepTitle = when (step) {
+            0 -> "Escolher destino"
+            1 -> when (assignmentType) {
+                "department" -> "Escolha o setor"
+                "group" -> "Escolha o grupo"
+                "user" -> "Escolha a pessoa"
+                else -> "Escolha a empresa"
+            }
+            else -> if (assignmentType == "user") "Confirmar destino" else "Funcionário específico"
+        }
+        val canContinue = when (step) {
+            0 -> assignmentType in setOf("company", "department", "group", "user")
+            1 -> destinationSelected
+            else -> destinationSelected &&
+                (assignmentType == "user" || !specifyResponsible || responsibleNames.isNotEmpty())
+        }
         ModalBottomSheet(
             onDismissRequest = {
                 expanded = false
@@ -5581,283 +5605,203 @@ private fun AssignmentSelector(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 650.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
-                    .graphicsLayer {
-                        alpha = entranceProgress
-                        translationY = (1f - entranceProgress) * 18.dp.toPx()
-                        scaleX = .985f + (.015f * entranceProgress)
-                        scaleY = .985f + (.015f * entranceProgress)
-                    },
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 650.dp)
+                    .padding(horizontal = 20.dp).padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("Escolher destino", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Text(
-                    "Primeiro escolha para quem a tarefa será exibida.",
-                    color = PopMuted,
-                    fontSize = 11.sp,
-                )
-                listOf(
-                    Triple("user", "Pessoa individual", Icons.Rounded.PersonOutline),
-                    Triple("department", "Setor", Icons.Rounded.AccountTree),
-                    Triple("group", "Grupo", Icons.Rounded.Groups),
-                    Triple("company", "Empresa", Icons.Rounded.Business),
-                ).chunked(2).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        rowItems.forEach { (type, label, icon) ->
-                            Surface(
-                                onClick = {
-                                    if (type == "company") {
-                                        onChange(type, "", companyName, emptySet())
-                                    } else {
-                                        onChange(type, "", "", emptySet())
-                                    }
-                                },
-                                color = if (assignmentType == type) PopBlueSoft else PopSurfaceAlt,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(13.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        icon,
-                                        null,
-                                        tint = if (assignmentType == type) PopBlue else PopMuted,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                    Spacer(Modifier.width(7.dp))
-                                    Text(
-                                        label,
-                                        color = if (assignmentType == type) PopBlue else PopText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stepTitle, color = PopText, fontSize = 19.sp, lineHeight = 25.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${step + 1}/3", color = PopBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 12.dp))
                 }
-
-                val assignmentMembers = members
-                val targets: List<Triple<String, String, String>> = when (assignmentType) {
-                    "department" -> sectors.map { Triple(it.id, it.name, it.description) }
-                    "group" -> groups.map {
-                        Triple(it.id, it.name, "${it.memberIds.size} membros")
-                    }
-                    "user" -> emptyList()
-                    else -> listOf(Triple("", companyName, "Toda a empresa"))
-                }
-                Text(
-                    when (assignmentType) {
-                        "department" -> "Escolha o setor"
-                        "group" -> "Escolha o grupo"
-                        "company" -> "Empresa selecionada"
-                        else -> "Escolha a pessoa"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                )
-                if (assignmentType == "user") {
-                    assignmentMembers.forEach { member ->
-                        Surface(
-                            onClick = {
-                                onChange(
-                                    assignmentType,
-                                    member.id,
-                                    member.name,
-                                    emptySet(),
-                                )
-                            },
-                            color =
-                                if (targetId == member.id && targetLabel == member.name) {
-                                    PopBlueSoft
-                                } else {
-                                    PopSurfaceAlt
-                                },
-                            shape = RoundedCornerShape(15.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                GoogleProfileAvatar(
-                                    photoUrl = member.photoUrl,
-                                    modifier = Modifier.size(40.dp),
-                                    fallbackIcon = Icons.Rounded.PersonOutline,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        member.name,
-                                        color = PopText,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                    )
-                                    Text(
-                                        if (member.pending) "${member.email} • convite pendente" else member.email,
-                                        color = PopMuted,
-                                        fontSize = 9.sp,
-                                    )
-                                }
-                                if (targetId == member.id && targetLabel == member.name) {
-                                    Icon(Icons.Rounded.Check, "Selecionado", tint = PopBlue)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    targets.forEach { (id, name, detail) ->
-                        Surface(
-                            onClick = {
-                                onChange(assignmentType, id, name, emptySet())
-                            },
-                            color =
-                                if (targetId == id && targetLabel == name) {
-                                    PopBlueSoft
-                                } else {
-                                    PopSurfaceAlt
-                                },
-                            shape = RoundedCornerShape(15.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        name,
-                                        color = PopText,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                    )
-                                    if (detail.isNotBlank()) {
-                                        Text(detail, color = PopMuted, fontSize = 9.sp)
-                                    }
-                                }
-                                if (targetId == id && targetLabel == name) {
-                                    Icon(Icons.Rounded.Check, "Selecionado", tint = PopBlue)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (assignmentType != "user" && targetLabel.isNotBlank()) {
-                    val eligibleMembers = when (assignmentType) {
-                        "department" -> assignmentMembers.filter { member ->
-                            member.sectorId == targetId || member.sector == targetLabel
-                        }
-                        "group" -> {
-                            val selectedGroup = groups.firstOrNull {
-                                it.id == targetId || it.name == targetLabel
-                            }
-                            assignmentMembers.filter { member ->
-                                selectedGroup != null &&
-                                    (
-                                        member.id in selectedGroup.memberIds ||
-                                            selectedGroup.id in member.groupIds
-                                        )
-                            }
-                        }
-                        else -> assignmentMembers
-                    }
-                    HorizontalDivider(color = PopBorder.copy(alpha = .7f))
-                    Text("Responsáveis (opcional)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(
-                        "Escolha até 3 pessoas. Sem responsável, qualquer membro do destino poderá atuar.",
-                        color = PopMuted,
-                        fontSize = 10.sp,
-                    )
-                    if (eligibleMembers.isEmpty()) {
-                        Text(
-                            "Nenhum membro disponível neste destino.",
-                            color = PopMuted,
-                            fontSize = 10.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(PopSurfaceAlt, RoundedCornerShape(14.dp))
-                                .padding(13.dp),
-                        )
-                    }
-                    eligibleMembers.forEach { member ->
-                        val selected = member.name in responsibleNames
-                        Surface(
-                            onClick = {
-                                val next = when {
-                                    selected -> responsibleNames - member.name
-                                    responsibleNames.size < 3 -> responsibleNames + member.name
-                                    else -> responsibleNames
-                                }
-                                onChange(assignmentType, targetId, targetLabel, next)
-                            },
-                            color = if (selected) PopBlueSoft else PopSurfaceAlt,
-                            shape = RoundedCornerShape(15.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                GoogleProfileAvatar(
-                                    photoUrl = member.photoUrl,
-                                    modifier = Modifier.size(36.dp),
-                                    fallbackIcon = Icons.Rounded.PersonOutline,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(member.name, color = PopText, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                    Text(
-                                        if (member.pending) "${member.email} • convite pendente" else member.email,
-                                        color = PopMuted,
-                                        fontSize = 9.sp,
-                                    )
-                                }
-                                if (selected) Icon(Icons.Rounded.Check, "Responsável", tint = PopBlue)
-                            }
-                        }
-                    }
-                    Text(
-                        "${responsibleNames.size}/3 selecionados",
-                        color = if (responsibleNames.size == 3) PopBlue else PopMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.End),
-                    )
-                }
-
-                Surface(
-                    onClick = {
-                        expanded = false
-                        onSheetClosed()
-                    },
-                    color = PopMuted,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scrollState),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        "Concluir",
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(13.dp),
-                    )
+                    when (step) {
+                        0 -> {
+                            listOf(
+                                Triple("company", "Empresa", Icons.Rounded.Business),
+                                Triple("department", "Setor", Icons.Rounded.AccountTree),
+                                Triple("group", "Grupo", Icons.Rounded.Groups),
+                                Triple("user", "Pessoa individual", Icons.Rounded.PersonOutline),
+                            ).forEach { (type, label, icon) ->
+                                Surface(
+                                    onClick = {
+                                        onChange(type, "", if (type == "company") companyName else "", emptySet())
+                                        specifyResponsible = false
+                                        step = if (type == "company") 2 else 1
+                                    },
+                                    color = PopSurfaceAlt,
+                                    contentColor = PopText,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(Modifier.padding(horizontal = 14.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(icon, null, tint = PopText, modifier = Modifier.size(23.dp))
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(label, color = if (assignmentType == type) PopBlue else PopText,
+                                            fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                        Icon(if (assignmentType == type) Icons.Rounded.Check else Icons.Rounded.ChevronRight,
+                                            null, tint = PopText, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
+                        1 -> {
+                            if (assignmentType == "user") {
+                                if (members.isEmpty()) Text("Nenhuma pessoa disponível.", color = PopMuted, fontSize = 12.sp)
+                                members.forEach { member ->
+                                    val selected = targetId == member.id && targetLabel == member.name
+                                    Surface(
+                                        onClick = {
+                                            onChange("user", member.id, member.name, emptySet())
+                                            specifyResponsible = false
+                                            step = 2
+                                        },
+                                        color = PopSurfaceAlt,
+                                        contentColor = PopText,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            GoogleProfileAvatar(member.photoUrl, Modifier.size(36.dp), fallbackIcon = Icons.Rounded.PersonOutline)
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(member.name, color = if (selected) PopBlue else PopText,
+                                                fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp,
+                                                modifier = Modifier.weight(1f))
+                                            AssignmentChoiceMark(selected)
+                                        }
+                                    }
+                                }
+                            } else {
+                                val targets = when (assignmentType) {
+                                    "department" -> sectors.map { it.id to it.name }
+                                    "group" -> groups.map { it.id to it.name }
+                                    "company" -> listOf("" to companyName)
+                                    else -> emptyList()
+                                }
+                                if (targets.isEmpty()) Text(
+                                    if (assignmentType == "department") "Nenhum setor disponível." else "Nenhum grupo disponível.",
+                                    color = PopMuted, fontSize = 12.sp,
+                                )
+                                targets.forEach { (id, name) ->
+                                    val selected = targetId == id && targetLabel == name
+                                    Surface(
+                                        onClick = {
+                                            onChange(assignmentType, id, name, emptySet())
+                                            specifyResponsible = false
+                                            step = 2
+                                        },
+                                        color = PopSurfaceAlt,
+                                        contentColor = PopText,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(name, color = if (selected) PopBlue else PopText,
+                                                fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f))
+                                            Spacer(Modifier.width(8.dp))
+                                            Icon(if (selected) Icons.Rounded.Check else Icons.Rounded.ChevronRight,
+                                                null, tint = PopText, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        2 -> {
+                            Text("$typeLabel • $targetLabel", color = PopBlue, fontSize = 12.sp,
+                                lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
+                            if (assignmentType != "user") {
+                                listOf(false to "Sem funcionário específico", true to "Escolher funcionários").forEach { (specific, label) ->
+                                    val selected = specifyResponsible == specific
+                                    Surface(
+                                        onClick = {
+                                            specifyResponsible = specific
+                                            if (!specific) onChange(assignmentType, targetId, targetLabel, emptySet())
+                                        },
+                                        color = PopSurfaceAlt,
+                                        contentColor = PopText,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(Modifier.padding(horizontal = 14.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(if (specific) Icons.Rounded.PersonOutline else Icons.Rounded.Groups,
+                                                null, tint = PopText, modifier = Modifier.size(23.dp))
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(label, color = if (selected) PopBlue else PopText,
+                                                fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                            Spacer(Modifier.width(8.dp))
+                                            AssignmentChoiceMark(selected)
+                                        }
+                                    }
+                                }
+                                if (specifyResponsible) {
+                                    Text("${responsibleNames.size}/3 selecionados", color = PopBlue,
+                                        fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                                    if (eligibleMembers.isEmpty()) Text("Nenhum funcionário disponível neste destino.", color = PopMuted, fontSize = 11.sp)
+                                    eligibleMembers.forEach { member ->
+                                        val selected = member.name in responsibleNames
+                                        Surface(
+                                            onClick = {
+                                                val next = if (selected) responsibleNames - member.name else responsibleNames + member.name
+                                                onChange(assignmentType, targetId, targetLabel, next)
+                                            },
+                                            enabled = selected || responsibleNames.size < 3,
+                                            color = PopSurfaceAlt,
+                                            contentColor = PopText,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                GoogleProfileAvatar(member.photoUrl, Modifier.size(36.dp), fallbackIcon = Icons.Rounded.PersonOutline)
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(member.name, color = if (selected) PopBlue else PopText,
+                                                    fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 17.sp,
+                                                    modifier = Modifier.weight(1f))
+                                                AssignmentChoiceMark(selected)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = PopBorder.copy(alpha = .5f))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (step > 0) {
+                        TextButton(onClick = { step -= 1 }) {
+                            Text("Voltar", color = PopBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (step < 2) {
+                                step += 1
+                            } else {
+                                expanded = false
+                                onConfirm()
+                                onSheetClosed()
+                            }
+                        },
+                        enabled = canContinue,
+                        color = PopBlue,
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (step < 2) "Continuar" else confirmLabel,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp))
+                    }
                 }
             }
         }
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ResponsibleSelector(
@@ -6094,7 +6038,7 @@ private fun TasksScreen(
     var newTaskDescription by remember { mutableStateOf("") }
     var newTaskChecklistText by remember { mutableStateOf("") }
     var newTaskAssignee by remember { mutableStateOf("") }
-    var newTaskAssignmentType by remember { mutableStateOf("company") }
+    var newTaskAssignmentType by remember { mutableStateOf("") }
     var newTaskAssignmentTargetId by remember { mutableStateOf("") }
     var newTaskAssignmentTargetLabel by remember { mutableStateOf("") }
     var newTaskResponsibleNames by remember { mutableStateOf(setOf<String>()) }
@@ -6121,6 +6065,7 @@ private fun TasksScreen(
     var newTaskRecurrenceEndDate by remember { mutableStateOf(LocalDate.now().plusMonths(1).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))) }
     var showAdvancedOptions by remember { mutableStateOf(false) }
     var showAssignmentSheet by remember { mutableStateOf(false) }
+    var addAfterDestination by remember { mutableStateOf(false) }
     var showTaskDateSheet by remember { mutableStateOf(false) }
     var showPriorityMenu by remember { mutableStateOf(false) }
     var taskDateDraft by remember { mutableStateOf(LocalDate.now()) }
@@ -6233,8 +6178,19 @@ private fun TasksScreen(
     fun canCompleteTask(task: PopTask): Boolean = task.canComplete
     fun canEditTask(task: PopTask): Boolean = task.canEdit
 
-    LaunchedEffect(showCreate) {
+    val newTaskHasDestination = workSpace == WorkSpace.Personal ||
+        isTaskDestinationSelected(newTaskAssignmentType, newTaskAssignmentTargetId, newTaskAssignmentTargetLabel)
+    val canAddNewTask = newTaskTitle.trim().length >= 3
+
+    LaunchedEffect(showCreate, workSpace, selectedCompanyIndex) {
         if (showCreate) {
+            newTaskAssignmentType = ""
+            newTaskAssignmentTargetId = ""
+            newTaskAssignmentTargetLabel = ""
+            newTaskResponsibleNames = emptySet()
+            newTaskAssignee = ""
+            showAssignmentSheet = false
+            addAfterDestination = false
             delay(250)
             newTaskTitleFocusRequester.requestFocus()
         }
@@ -6625,6 +6581,12 @@ private fun TasksScreen(
 
     fun addTask() {
         if (newTaskTitle.trim().length < 3) return
+        if (!newTaskHasDestination) {
+            keyboardController?.hide()
+            addAfterDestination = true
+            showAssignmentSheet = true
+            return
+        }
         if (taskDurationMinutes(newTaskDuration) != null && newTaskTime.isBlank() && newTaskRecurrenceTimes.isEmpty()) {
             Toast.makeText(context, "Escolha um horário de início para a duração.", Toast.LENGTH_SHORT).show()
             showTaskDateSheet = true
@@ -6661,9 +6623,7 @@ private fun TasksScreen(
                 department = if (workSpace == WorkSpace.Personal) {
                     "Pessoal"
                 } else {
-                    newTaskAssignmentTargetLabel.ifBlank {
-                        companyNames.getOrElse(selectedCompanyIndex) { "Empresa" }
-                    }
+                    newTaskAssignmentTargetLabel
                 },
                 dueLabel = when (newTaskDateOffset) {
                     0 -> "Hoje"
@@ -6685,9 +6645,7 @@ private fun TasksScreen(
                     if (workSpace == WorkSpace.Personal) {
                         "Eu"
                     } else {
-                        newTaskAssignmentTargetLabel.ifBlank {
-                            companyNames.getOrElse(selectedCompanyIndex) { "Empresa" }
-                        }
+                        newTaskAssignmentTargetLabel
                     },
                 assignees =
                     if (workSpace == WorkSpace.Personal) emptyList() else newTaskResponsibleNames.take(3),
@@ -6741,7 +6699,7 @@ private fun TasksScreen(
         newTaskDescription = ""
         newTaskChecklistText = ""
         newTaskAssignee = ""
-        newTaskAssignmentType = "company"
+        newTaskAssignmentType = ""
         newTaskAssignmentTargetId = ""
         newTaskAssignmentTargetLabel = ""
         newTaskResponsibleNames = emptySet()
@@ -7011,8 +6969,8 @@ private fun TasksScreen(
                     )
                     Surface(
                         onClick = ::addTask,
-                        enabled = newTaskTitle.trim().length >= 3,
-                        color = if (newTaskTitle.trim().length >= 3) PopBlue else PopBorder,
+                        enabled = canAddNewTask,
+                        color = PopBlue,
                         contentColor = Color.White,
                         shape = RoundedCornerShape(12.dp),
                     ) {
@@ -7033,6 +6991,33 @@ private fun TasksScreen(
                     ),
                     modifier = Modifier.fillMaxWidth().focusRequester(newTaskTitleFocusRequester),
                 )
+                if (workSpace == WorkSpace.Company) {
+                    AssignmentSelector(
+                        companyName = companyNames.getOrElse(selectedCompanyIndex) { "Empresa" },
+                        assignmentType = newTaskAssignmentType,
+                        targetId = newTaskAssignmentTargetId,
+                        targetLabel = newTaskAssignmentTargetLabel,
+                        responsibleNames = newTaskResponsibleNames,
+                        members = companyMembers,
+                        sectors = companySectors,
+                        groups = companyGroups,
+                        onChange = { type, id, label, responsibles ->
+                            newTaskAssignmentType = type
+                            newTaskAssignmentTargetId = id
+                            newTaskAssignmentTargetLabel = label
+                            newTaskResponsibleNames = responsibles.take(3).toSet()
+                            newTaskAssignee = newTaskResponsibleNames.joinToString(", ")
+                        },
+                        forceOpen = showAssignmentSheet,
+                        showField = false,
+                        confirmLabel = if (addAfterDestination) "Adicionar tarefa" else "Concluir",
+                        onConfirm = { if (addAfterDestination) addTask() },
+                        onSheetClosed = {
+                            showAssignmentSheet = false
+                            addAfterDestination = false
+                        },
+                    )
+                }
                 HorizontalDivider(color = PopBorder.copy(alpha = .7f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -7111,32 +7096,11 @@ private fun TasksScreen(
                         showAdvancedOptions = !showAdvancedOptions
                     }
                 }
-                AnimatedVisibility(visible = showAdvancedOptions || showAssignmentSheet) {
+                AnimatedVisibility(visible = showAdvancedOptions) {
                     Column(
                         modifier = Modifier.fillMaxWidth().background(PopSurfaceAlt, RoundedCornerShape(18.dp)).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (workSpace == WorkSpace.Company) {
-                            AssignmentSelector(
-                                companyName = companyNames.getOrElse(selectedCompanyIndex) { "Empresa" },
-                                assignmentType = newTaskAssignmentType,
-                                targetId = newTaskAssignmentTargetId,
-                                targetLabel = newTaskAssignmentTargetLabel,
-                                responsibleNames = newTaskResponsibleNames,
-                                members = companyMembers,
-                                sectors = companySectors,
-                                groups = companyGroups,
-                                onChange = { type, id, label, responsibles ->
-                                    newTaskAssignmentType = type
-                                    newTaskAssignmentTargetId = id
-                                    newTaskAssignmentTargetLabel = label
-                                    newTaskResponsibleNames = responsibles.take(3).toSet()
-                                    newTaskAssignee = newTaskResponsibleNames.joinToString(", ")
-                                },
-                                forceOpen = showAssignmentSheet,
-                                onSheetClosed = { showAssignmentSheet = false },
-                            )
-                        }
                         if (isTaskAdmin) {
                             TextField(
                                 value = newTaskChecklistText,
@@ -10430,10 +10394,10 @@ private fun taskEndLabel(start: String, duration: String): String {
 private fun weekDayToken(dayOfWeek: Int): String =
     listOf("S", "T", "Q", "Q2", "S2", "Sá", "D")[dayOfWeek.coerceIn(1, 7) - 1]
 
-/** Calendar cards use the same surface and priority palette as the rest of the app. */
+/** Calendar cards keep the priority accent until completed, then use blue. */
 @Composable
 private fun CalendarPrioritySurface(task: PopTask, onOpen: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val accent = taskPriorityColor(task.priority)
+    val accent = if (task.completed) PopBlue else taskPriorityColor(task.priority)
     val surfaceColor = PopSurface
     val shape = RoundedCornerShape(12.dp)
     Box(
@@ -10599,7 +10563,7 @@ private fun CalendarTimelineContent(date: LocalDate, tasks: List<PopTask>, onOpe
 
 @Composable
 private fun CalendarPointAppointment(task: PopTask, modifier: Modifier, onOpen: () -> Unit) {
-    val accent = taskPriorityColor(task.priority)
+    val accent = if (task.completed) PopBlue else taskPriorityColor(task.priority)
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(PopSurface)
         .clickable(enabled = !task.calendarProjection, onClick = onOpen)) {
         Canvas(Modifier.matchParentSize()) {

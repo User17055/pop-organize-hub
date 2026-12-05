@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -159,6 +160,8 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
+import kotlin.math.cos
+import kotlin.math.sin
 import org.jetbrains.compose.resources.painterResource
 import br.com.poporganize.shared.resources.Res
 import br.com.poporganize.shared.resources.email_code_message
@@ -821,86 +824,40 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
             }
         },
         bottomBar = {
-            // O "comprimido" que o Material 3 desenha atras do icone selecionado e o sinal mais
-            // reconhecivel de app Android que existe -- nenhum app de iPhone marca a aba assim.
-            // Trocado por cor: item ativo em azul da marca, inativo apagado. Mesma informacao, sem
-            // o sotaque errado. (Superado no F10, mais abaixo: a aba ativa voltou a ter fundo, mas
-            // no formato e no gradiente do painel, nao no comprimido do Material.)
-            // 49dp e a altura da barra de abas do iPhone. O padrao do Material 3 e 80dp, que e
-            // medida de Android -- e como a area segura entra POR BAIXO desse valor, a barra
-            // passou a ocupar ~114pt e a comecar alto demais na tela. Antes o defeito nao aparecia
-            // porque os 34pt de area segura ficavam pintados com a cor de FUNDO: era a faixa morta.
-            // Trocar uma coisa pela outra nao bastava; era preciso encolher o conteudo tambem.
-            //
-            // A area segura e lida e somada explicitamente porque a altura fixa do Modifier vale
-            // para a barra INTEIRA: sem somar, o recuo do indicador de home comeria o espaco dos
-            // icones em vez de se acrescentar a ele.
             val insetsInferior = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
-            val areaSegura = with(LocalDensity.current) { insetsInferior.getBottom(this).toDp() }
-            // A barra e montada a mao em vez de usar NavigationBar/NavigationBarItem do Material 3.
-            //
-            // O motivo: o NavigationBar nasce com 80.dp e o NavigationBarItem faz a propria conta de
-            // posicionamento em cima dessa altura. Forcar 49.dp -- que e o padrao do iPhone -- nao
-            // reposiciona nada, so espreme: no build 9 o icone ficou colado na borda de cima e o
-            // rotulo colado na de baixo, sem respiro nenhum. Visto em aparelho pelo Guilherme e
-            // confirmado na previa em 31/08.
-            //
-            // Uma Row com `Arrangement.Center` no eixo vertical resolve porque a altura passa a ser
-            // premissa, e nao restricao brigando com a conta interna do Material.
-            //
-            // F10 (decisao do Guilherme, 09/11 e 11/11): a barra virou uma PILULA FLUTUANTE, como a do
-            // painel aberto no celular, com a aba ativa num fundo no gradiente da marca. Isso reverte
-            // de proposito a escolha anterior de marcar a aba so pela cor (comentario no topo deste
-            // bloco); a montagem a mao continua, pelos mesmos motivos.
-            //
-            // A area segura agora vai na caixa de FORA: a pilula flutua acima do indicador de home e
-            // o que sobra embaixo e o fundo da tela, que e o que se espera de uma barra flutuante.
-            // Como `safeDrawing` inclui o teclado, e tambem isto que faz a barra subir com ele.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(insetsInferior)
-                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 10.dp,
-                    // A sombra some no tema escuro (preta sobre quase preto); o fio separa a pilula
-                    // do fundo nos dois temas, como o PopCard.
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(29.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = .98f),
+                    tonalElevation = 3.dp,
+                    shadowElevation = 18.dp,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(5.dp)
-                            .height(49.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         MainTab.entries.filter { item ->
                             item != MainTab.Calendar || canViewCalendar
                         }.forEach { item ->
                             val selected = tab == item
-                            val cor = if (selected) {
-                                Color.White
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            val cor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(50))
+                                    .height(57.dp)
+                                    .clip(RoundedCornerShape(21.dp))
                                     .then(
-                                        if (selected) Modifier.background(PopBrandGradient) else Modifier,
+                                        if (selected) Modifier.background(PopBlue) else Modifier,
                                     )
-                                    // `indication = null` tira a onda do Material. Com a onda ligada,
-                                    // o toque desenhava um retangulo do tamanho da celula inteira, e
-                                    // era isso que denunciava a barra montada a mao -- o Guilherme
-                                    // descreveu como "da pra ver que foi feito uma gambiarra, sao 2
-                                    // elementos distintos".
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -912,15 +869,15 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                Icon(item.icon, item.label, tint = cor, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.height(1.dp))
+                                Icon(item.icon, item.label, tint = cor, modifier = Modifier.size(if (selected) 23.dp else 22.dp))
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     item.label,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     lineHeight = 13.sp,
                                     maxLines = 1,
                                     color = cor,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 )
                             }
                         }
@@ -1017,11 +974,11 @@ private fun WorkspaceHeader(store: PopStore) {
     val canSwitch = store.state.companies.isNotEmpty() || canCreateCompany
 
     Surface(color = MaterialTheme.colorScheme.background) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.width(220.dp), contentAlignment = Alignment.Center) {
                 Row(
                     modifier = Modifier.clickable(enabled = canSwitch) { showMenu = true },
                     verticalAlignment = Alignment.CenterVertically,
@@ -1029,19 +986,8 @@ private fun WorkspaceHeader(store: PopStore) {
                     Column(Modifier.weight(1f, fill = false)) {
                         Text(
                             if (inCompany) company!!.name else "Meu espaço",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            if (inCompany) {
-                                company!!.description.ifBlank { "Espaço da empresa" }
-                            } else {
-                                "Organização pessoal"
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1050,7 +996,8 @@ private fun WorkspaceHeader(store: PopStore) {
                         Icon(
                             Icons.Rounded.ExpandMore,
                             "Trocar de espaço",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = PopBlue,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
@@ -1093,15 +1040,17 @@ private fun WorkspaceHeader(store: PopStore) {
                     }
                 }
             }
-            // Sem este respiro o nome do espaco encostava no logotipo: com um nome de empresa
-            // longo no cabecalho, o chevron de trocar de espaco ficava colado no "P" da marca e os
-            // dois liam como um bloco so.
-            Spacer(Modifier.width(12.dp))
-            // Reduzido de 24sp para 16sp. Em 24 o logotipo era o MAIOR texto do cabecalho -- maior
-            // que o nome do espaco, que e a informacao que a pessoa precisa ler ali. Marca nao
-            // compete com conteudo; e assinatura, nao manchete. Em telas de login e onboarding ele
-            // segue no tamanho cheio, que e onde apresentar o produto e a funcao da tela.
-            PopLogo(fontSize = 16.sp)
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Person, "Conta", tint = MaterialTheme.colorScheme.onSurface)
+            }
         }
     }
 
@@ -1120,7 +1069,7 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun DashboardScreen(
+private fun PreviousDashboardScreen(
     store: PopStore,
     onSeeAllTasks: () -> Unit,
     onAbrirFiltro: (FiltroRapido) -> Unit,
@@ -1236,6 +1185,130 @@ private fun DashboardScreen(
                             fontSize = 14.sp,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardScreen(
+    store: PopStore,
+    onSeeAllTasks: () -> Unit,
+    onAbrirFiltro: (FiltroRapido) -> Unit,
+) {
+    val today = todayDate()
+    val tasks = store.visibleTasks.filterNot { it.canceled }
+    val overdue = tasks.count { it.aberta && parseIsoDate(it.dueDate)?.let { date -> daysBetween(date, today) > 0 } == true }
+    var selectedTask by remember { mutableStateOf<PopTask?>(null) }
+    val displayName = store.state.currentUser?.firstName ?: "Visitante"
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 28.dp),
+    ) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                AndroidHeroCard(
+                    tasks = tasks,
+                    today = today,
+                    displayName = displayName,
+                    canCreateTask = store.permissions.canCreateTasks,
+                    onStartNow = onSeeAllTasks,
+                )
+                Spacer(Modifier.height(18.dp))
+                Text("Visão geral", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item { AndroidMetricCard("Concluídas", tasks.count { it.completed }, tasks.size, Color(0xFF18A66A), true) }
+                    item { AndroidMetricCard("Pendentes", tasks.count { it.aberta }, tasks.size, Color(0xFFFF9F1C), false) }
+                    item { AndroidMetricCard("Atrasadas", overdue, tasks.size, Color(0xFFE5484D), false) }
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tarefas recentes", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onSeeAllTasks) { Text("Ver todas", color = PopBlue) }
+                }
+                tasks.take(3).forEachIndexed { index, task ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { selectedTask = task }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(9.dp).background(priorityColor(task.priority), CircleShape))
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(task.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(rotuloDePrazo(task), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (index < 2) HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .65f))
+                }
+            }
+        }
+    }
+    selectedTask?.let { task ->
+        TaskDetailsDialog(task, store, onTaskChanged = { selectedTask = it }, onDismiss = { selectedTask = null })
+    }
+}
+
+@Composable
+private fun AndroidHeroCard(
+    tasks: List<PopTask>,
+    today: LocalDate,
+    displayName: String,
+    canCreateTask: Boolean,
+    onStartNow: () -> Unit,
+) {
+    val pendingToday = tasks.count { it.aberta && it.dueDate == today.toString() }
+    val summary = when (pendingToday) {
+        0 -> "Nenhuma tarefa\npara hoje"
+        1 -> "1 tarefa para\nhoje"
+        else -> "$pendingToday tarefas para\nhoje"
+    }
+    Card(
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().background(PopBrandGradient).padding(22.dp)) {
+            Text("${greetingForCurrentTime()}, $displayName", color = Color.White.copy(alpha = .9f), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(10.dp))
+            Text(summary, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 31.sp)
+            if (canCreateTask) {
+                Spacer(Modifier.height(16.dp))
+                Surface(onClick = onStartNow, color = Color.White.copy(alpha = .18f), shape = RoundedCornerShape(14.dp)) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Começar agora", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.ChevronRight, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AndroidMetricCard(label: String, value: Int, total: Int, tint: Color, showProgress: Boolean) {
+    val percentage = if (total == 0) 0 else (value * 100 / total)
+    Surface(
+        modifier = Modifier.width(158.dp).height(125.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxSize().padding(15.dp)) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(value.toString(), color = tint, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.weight(1f))
+                Text("$percentage%", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(if (showProgress) 11.dp else 6.dp))
+            if (showProgress) {
+                Box(Modifier.fillMaxWidth().height(6.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = .5f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth(if (total == 0) 0f else value.toFloat() / total).height(6.dp).background(tint, CircleShape))
                 }
             }
         }
@@ -4024,12 +4097,16 @@ private fun CalendarMonthGrid(
     val cells = remember(year, month) {
         val offset = isoDayNumber(LocalDate(year, month, 1)) - 1
         val head = List<Int?>(offset) { null } + (1..daysInMonth(year, month)).toList()
-        // Fecha so a ultima semana. O Android fixa 42 celulas, o que deixa uma sexta linha inteira
-        // vazia na maioria dos meses, gastando altura de tela a toa.
-        head + List<Int?>((7 - head.size % 7) % 7) { null }
+        head + List<Int?>(42 - head.size) { null }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onPreviousMonth) { Icon(Icons.Rounded.ChevronLeft, "Mês anterior") }
             Text(
@@ -4043,7 +4120,7 @@ private fun CalendarMonthGrid(
         Row(Modifier.fillMaxWidth()) {
             weekdayLabels.forEach { label ->
                 Text(
-                    label,
+                    label.replaceFirstChar { it.uppercase() },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -4055,7 +4132,7 @@ private fun CalendarMonthGrid(
         cells.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 week.forEach { day ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).height(ALTURA_CELULA_DIA), contentAlignment = Alignment.Center) {
                         if (day == null) {
                             Spacer(Modifier.height(ALTURA_CELULA_DIA))
                         } else {
@@ -4072,6 +4149,21 @@ private fun CalendarMonthGrid(
                 }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+            listOf(Priority.Urgent, Priority.High, Priority.Medium, Priority.Low).forEach { priority ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(priorityColor(priority)))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        priority.label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -4083,88 +4175,49 @@ private fun CalendarDayCell(
     dayTasks: List<PopTask>,
     onClick: () -> Unit,
 ) {
-    // Pendentes primeiro: se o dia tem mais marcadores do que cabem, o que precisa aparecer e o
-    // que ainda falta fazer, nao o que ja foi feito.
-    val ordered = dayTasks.filter { it.aberta } + dayTasks.filterNot { it.aberta }
-    val markers = ordered.take(3)
-    val extra = ordered.size - markers.size
-
-    // Alternativa C do B11 (escolhida em 10/11, F10): o dia e um cartaozinho com contorno e os
-    // marcadores viram TRACOS de largura inteira, como o painel no celular. Altura fixa para a grade
-    // nao pular de tamanho entre um mes vazio e um cheio.
-    Column(
+    val markers = (dayTasks.filter { it.aberta }.take(20) +
+        dayTasks.filterNot { it.aberta }.take(20)).take(20)
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(ALTURA_CELULA_DIA)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (isSelected) PopBlue.copy(alpha = .1f) else MaterialTheme.colorScheme.surface,
-            )
-            .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) PopBlue else MaterialTheme.colorScheme.outline,
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .size(38.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(19.dp).then(
-                    // Hoje continua distinguivel do dia selecionado: hoje tem o numero num circulo
-                    // azul cheio; o selecionado tem o cartao inteiro contornado e tingido.
-                    if (isToday) Modifier.background(PopBlue, CircleShape) else Modifier,
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    day.toString(),
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
-                    color = when {
-                        isToday -> Color.White
-                        isSelected -> PopBlue
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            // O "+N" no lugar de mais tracos: o numero nao depende de distinguir matiz. Fica no
-            // canto do cabecalho, que nao tem altura fixa -- a linha de 8.dp de altura fixa onde ele
-            // morava antes e que cortava os digitos (B11).
-            if (extra > 0) {
-                Text(
-                    "+$extra",
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
-                    maxLines = 1,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-        markers.forEach { task ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(
-                        when {
-                            !task.aberta -> MaterialTheme.colorScheme.outline
+        Canvas(Modifier.fillMaxSize()) {
+            if (markers.isNotEmpty()) {
+                val angleStep = 18f
+                val startAngle = 90f - angleStep * markers.lastIndex / 2f
+                val radius = size.minDimension / 2f - 2.4.dp.toPx()
+                markers.forEachIndexed { index, task ->
+                    val angle = (startAngle + angleStep * index) * kotlin.math.PI / 180.0
+                    drawCircle(
+                        color = when {
+                            task.completed -> PopBlue
                             task.awaitingReview -> PopPurple
                             else -> priorityColor(task.priority)
                         },
-                        RoundedCornerShape(50),
-                    ),
+                        radius = 2.dp.toPx(),
+                        center = Offset(
+                            center.x + cos(angle).toFloat() * radius,
+                            center.y + sin(angle).toFloat() * radius,
+                        ),
+                    )
+                }
+            }
+        }
+        Box(Modifier.size(29.dp), contentAlignment = Alignment.Center) {
+            Text(
+                day.toString(),
+                fontSize = 12.sp,
+                color = if (isToday || isSelected) PopBlue else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal,
             )
         }
     }
 }
 
-/** Altura de cada dia na grade do mes (cartaozinho da alternativa C). */
-private val ALTURA_CELULA_DIA = 50.dp
+private val ALTURA_CELULA_DIA = 42.dp
 
 @Composable
 private fun MoreScreen(store: PopStore, onPage: (MorePage) -> Unit) {

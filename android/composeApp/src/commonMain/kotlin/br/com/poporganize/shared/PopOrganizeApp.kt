@@ -2,7 +2,11 @@ package br.com.poporganize.shared
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -14,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +70,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -80,6 +86,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Today
@@ -102,6 +109,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -126,17 +134,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -152,6 +164,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -763,10 +776,12 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 
 private enum class MorePage { Menu, Team, Sectors, Groups, Settings }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
     var tab by remember { mutableStateOf(MainTab.Dashboard) }
     var morePage by remember { mutableStateOf(MorePage.Menu) }
+    var showMoreSheet by remember { mutableStateOf(false) }
     // Numero do Inicio tocado. Vale ate tocar no X do filtro ou na propria aba Tarefas, que volta a
     // mostrar tudo: quem toca na aba espera a lista inteira, nao a ultima filtragem.
     var filtroTarefas by remember { mutableStateOf<FiltroRapido?>(null) }
@@ -807,22 +822,7 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             ),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            if (tab == MainTab.More && morePage != MorePage.Menu) {
-                PageHeader(
-                    title = when (morePage) {
-                        MorePage.Team -> "Equipe"
-                        MorePage.Sectors -> "Setores"
-                        MorePage.Groups -> "Grupos"
-                        MorePage.Settings -> "Configurações"
-                        MorePage.Menu -> "Mais"
-                    },
-                    onBack = { morePage = MorePage.Menu },
-                )
-            } else {
-                WorkspaceHeader(store)
-            }
-        },
+        topBar = { WorkspaceHeader(store, onAccount = { morePage = MorePage.Menu; showMoreSheet = true }) },
         bottomBar = {
             val insetsInferior = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
             Box(
@@ -849,21 +849,38 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                             item != MainTab.Calendar || canViewCalendar
                         }.forEach { item ->
                             val selected = tab == item
-                            val cor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            val fundo by animateColorAsState(
+                                targetValue = if (selected) PopBlue else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "nav-background",
+                            )
+                            val cor by animateColorAsState(
+                                targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                animationSpec = tween(160),
+                                label = "nav-content",
+                            )
+                            val escala by animateFloatAsState(
+                                targetValue = if (selected) 1.045f else 1f,
+                                animationSpec = spring(dampingRatio = .72f, stiffness = 420f),
+                                label = "nav-scale",
+                            )
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(57.dp)
+                                    .scale(escala)
                                     .clip(RoundedCornerShape(21.dp))
-                                    .then(
-                                        if (selected) Modifier.background(PopBlue) else Modifier,
-                                    )
+                                    .background(fundo)
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
                                     ) {
-                                        tab = item
-                                        if (item != MainTab.More) morePage = MorePage.Menu
+                                        if (item == MainTab.More) {
+                                            morePage = MorePage.Menu
+                                            showMoreSheet = true
+                                        } else {
+                                            tab = item
+                                        }
                                         if (item == MainTab.Tasks) filtroTarefas = null
                                     },
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -891,7 +908,7 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
             }
         },
     ) { padding ->
-        AnimatedContent(targetState = tab to morePage, modifier = Modifier.padding(padding)) { (selected, page) ->
+        Crossfade(targetState = tab, animationSpec = tween(170), label = "page-crossfade", modifier = Modifier.padding(padding)) { selected ->
             when (selected) {
                 MainTab.Dashboard -> Refreshable(store) {
                     DashboardScreen(
@@ -907,34 +924,52 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                     )
                 }
                 MainTab.Tasks -> Refreshable(store) {
-                    TasksScreen(
+                    TasksScreenAndroidParity(
                         store,
                         filtro = filtroTarefas,
                         onLimparFiltro = { filtroTarefas = null },
                     )
                 }
                 MainTab.Calendar -> Refreshable(store) { CalendarScreen(store) }
-                MainTab.More -> when (page) {
-                    MorePage.Menu -> MoreScreen(
-                        store = store,
-                        onPage = { morePage = it },
+                MainTab.More -> DashboardScreen(store, onSeeAllTasks = { tab = MainTab.Tasks }, onAbrirFiltro = {
+                    filtroTarefas = it
+                    tab = MainTab.Tasks
+                })
+            }
+        }
+    }
+
+    if (showMoreSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMoreSheet = false; morePage = MorePage.Menu },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+            dragHandle = null,
+        ) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(.9f)) {
+                if (morePage != MorePage.Menu) {
+                    PageHeader(
+                        title = when (morePage) {
+                            MorePage.Team -> "Equipe"
+                            MorePage.Sectors -> "Setores"
+                            MorePage.Groups -> "Grupos"
+                            MorePage.Settings -> "Configurações"
+                            MorePage.Menu -> "Mais"
+                        },
+                        onBack = { morePage = MorePage.Menu },
                     )
-                    MorePage.Team -> if (store.permissions.canViewEmployees) {
-                        TeamScreen(store)
-                    } else {
-                        MoreScreen(store = store, onPage = { morePage = it })
+                }
+                AnimatedContent(targetState = morePage, label = "more-page", modifier = Modifier.weight(1f)) { page ->
+                    when (page) {
+                        MorePage.Menu -> MoreScreen(store = store, onPage = { morePage = it })
+                        MorePage.Team -> if (store.permissions.canViewEmployees) TeamScreen(store)
+                            else MoreScreen(store = store, onPage = { morePage = it })
+                        MorePage.Sectors -> if (store.permissions.canViewDepartments) SectorsScreen(store)
+                            else MoreScreen(store = store, onPage = { morePage = it })
+                        MorePage.Groups -> if (store.permissions.canViewGroups) GroupsScreen(store)
+                            else MoreScreen(store = store, onPage = { morePage = it })
+                        MorePage.Settings -> SettingsScreen(store, platform)
                     }
-                    MorePage.Sectors -> if (store.permissions.canViewDepartments) {
-                        SectorsScreen(store)
-                    } else {
-                        MoreScreen(store = store, onPage = { morePage = it })
-                    }
-                    MorePage.Groups -> if (store.permissions.canViewGroups) {
-                        GroupsScreen(store)
-                    } else {
-                        MoreScreen(store = store, onPage = { morePage = it })
-                    }
-                    MorePage.Settings -> SettingsScreen(store, platform)
                 }
             }
         }
@@ -962,7 +997,7 @@ private fun Refreshable(store: PopStore, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun WorkspaceHeader(store: PopStore) {
+private fun WorkspaceHeader(store: PopStore, onAccount: () -> Unit) {
     var showMenu by remember { mutableStateOf(false) }
     var showCompanyEditor by remember { mutableStateOf(false) }
 
@@ -1046,7 +1081,8 @@ private fun WorkspaceHeader(store: PopStore) {
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .clickable(onClick = onAccount),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Person, "Conta", tint = MaterialTheme.colorScheme.onSurface)
@@ -1982,6 +2018,215 @@ private fun TasksScreen(
     }
 }
 
+/** Lista de tarefas com a mesma busca, filtros e secao de concluidas da tela Android. */
+@Composable
+private fun TasksScreenAndroidParity(
+    store: PopStore,
+    filtro: FiltroRapido? = null,
+    onLimparFiltro: () -> Unit = {},
+) {
+    val tasks = store.visibleTasks
+    val company = store.selectedCompany
+    val inCompany = store.state.workspace == WorkspaceKind.Company
+    val user = store.state.currentUser
+    val today = todayDate()
+    var query by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("Todas") }
+    var showCompleted by remember { mutableStateOf(false) }
+    var selectedTask by remember { mutableStateOf<PopTask?>(null) }
+    var pendingDeleteTask by remember { mutableStateOf<PopTask?>(null) }
+    var removingId by remember { mutableStateOf<String?>(null) }
+    var completingId by remember { mutableStateOf<String?>(null) }
+    var collapsingId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val moveTargets = rememberMoveTargets(store)
+    val filters = if (inCompany) {
+        listOf("Hoje", "Atrasadas", "Próximas", "Para mim", "Empresa", "Setor", "Grupo", "Todas")
+    } else {
+        listOf("Hoje", "Atrasadas", "Próximas", "Todas")
+    }
+    LaunchedEffect(store.state.workspace, store.state.selectedCompanyId) {
+        selectedFilter = "Todas"
+        query = ""
+    }
+    val member = company?.activeMembers?.firstOrNull { it.id == user?.id || it.email.equals(user?.email, ignoreCase = true) }
+    val sectorIds = company?.sectors.orEmpty().filter { it.managedByCurrentUser }.mapTo(mutableSetOf()) { it.id }
+    member?.sectorId?.let(sectorIds::add)
+    val groupIds = member?.groupIds.orEmpty().toMutableSet()
+    company?.groups.orEmpty().filter { group -> member?.id in group.memberIds }.mapTo(groupIds) { it.id }
+    val matching = tasks.filter { task ->
+        val searchMatches = query.isBlank() || listOf(task.title, task.description, task.assignee)
+            .any { it.contains(query.trim(), ignoreCase = true) }
+        if (!searchMatches) return@filter false
+        if (filtro != null) return@filter filtro.aceita(task, today)
+        val due = parseIsoDate(task.dueDate)
+        when (selectedFilter) {
+            "Hoje" -> due == today
+            "Atrasadas" -> task.aberta && due != null && daysBetween(due, today) > 0
+            "Próximas" -> task.aberta && due != null && daysBetween(today, due) > 0
+            "Para mim" ->
+                (task.assignment.kind == AssignmentKind.Person && task.assignment.id == user?.id) ||
+                    task.assignees.orEmpty().any { it.equals(user?.name, ignoreCase = true) } ||
+                    task.assignee.split(',').any { it.trim().equals(user?.name, ignoreCase = true) }
+            "Empresa" -> task.assignment.kind == AssignmentKind.None && task.assignedById == user?.id
+            "Setor" -> task.assignment.kind == AssignmentKind.Sector && task.assignment.id in sectorIds
+            "Grupo" -> task.assignment.kind == AssignmentKind.Group && task.assignment.id in groupIds
+            else -> true
+        }
+    }
+    val pending = matching.filter { !it.completed || it.id == completingId }
+    val completed = matching.filter { it.completed && it.id != completingId }
+
+    fun toggleWithAnimation(task: PopTask) {
+        store.toggleTask(task.id)
+        if (!task.completed && store.state.tasks.firstOrNull { it.id == task.id }?.completed == true) {
+            completingId = task.id
+            scope.launch {
+                delay(320)
+                collapsingId = task.id
+                delay(300)
+                completingId = null
+                collapsingId = null
+            }
+        }
+    }
+
+    fun deleteWithAnimation(task: PopTask, action: () -> Unit) {
+        pendingDeleteTask = null
+        removingId = task.id
+        scope.launch {
+            delay(230)
+            action()
+            removingId = null
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 92.dp),
+    ) {
+        item {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.Bottom) {
+                    Text("Tarefas", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Text("${tasks.count { it.aberta }} pendentes", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Buscar tarefa...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = PopBlue) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                if (filtro != null) {
+                    Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        FiltroAtivo(filtro.rotulo, matching.size, onLimparFiltro)
+                    }
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filters, key = { it }) { filter ->
+                            FilterChip(
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                                label = { Text(filter) },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "${pending.size} atividades pendentes",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+        }
+        if (matching.isEmpty()) {
+            item { Box(Modifier.padding(horizontal = 20.dp)) { EmptyState("Nada aqui", "Nenhuma tarefa corresponde à busca ou ao filtro.") } }
+        }
+        items(pending, key = { it.id }) { task ->
+            AnimatedVisibility(
+                visible = removingId != task.id && collapsingId != task.id,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+            ) {
+                Box(Modifier.padding(horizontal = 26.dp, vertical = 6.dp)) {
+                    TaskRow(
+                        task = task,
+                        isCompleting = completingId == task.id,
+                        moveTargets = moveTargets,
+                        onOpen = { selectedTask = task },
+                        onToggle = { toggleWithAnimation(task) },
+                        onMove = { store.moveTask(task.id, it) },
+                        onDelete = { pendingDeleteTask = task },
+                        onReorderStep = if (completingId == task.id) null else { direction ->
+                            val index = pending.indexOfFirst { it.id == task.id }
+                            pending.getOrNull(index + direction)?.let { target ->
+                                store.reorderTask(task.id, target.id, direction > 0)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        if (completed.isNotEmpty()) {
+            item {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { showCompleted = !showCompleted }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Concluídas", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text("${completed.size}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        Icon(
+                            if (showCompleted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            if (showCompleted) "Ocultar concluídas" else "Mostrar concluídas",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = showCompleted,
+                        enter = expandVertically(tween(320)) + fadeIn(tween(220)),
+                        exit = shrinkVertically(tween(280)) + fadeOut(tween(180)),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            completed.forEach { task ->
+                                Box(Modifier.padding(horizontal = 26.dp)) {
+                                    TaskRow(
+                                        task = task,
+                                        moveTargets = moveTargets,
+                                        onOpen = { selectedTask = task },
+                                        onToggle = { store.toggleTask(task.id) },
+                                        onMove = { store.moveTask(task.id, it) },
+                                        onDelete = { pendingDeleteTask = task },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    selectedTask?.let { task ->
+        TaskDetailsDialog(task, store, onTaskChanged = { selectedTask = it }, onDismiss = { selectedTask = null })
+    }
+    pendingDeleteTask?.let { task ->
+        TaskDeleteDialog(
+            task = task,
+            onDismiss = { pendingDeleteTask = null },
+            onDelete = { deleteWithAnimation(task) { store.deleteTask(task.id) } },
+            onDeleteSeries = { deleteWithAnimation(task) { store.deleteTaskSeries(task.id) } },
+        )
+    }
+}
+
 /**
  * Para quem a tarefa pode ser reatribuida.
  *
@@ -2048,6 +2293,7 @@ private fun rememberMoveTargets(store: PopStore): List<AssignmentTarget> {
  * `onTaskChanged` existe porque marcar um item do checklist grava no store e devolve uma copia
  * nova de PopTask: sem reapontar o dialogo para ela, a marca so apareceria ao fechar e reabrir.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskDetailsDialog(
     task: PopTask,
@@ -2056,6 +2302,7 @@ private fun TaskDetailsDialog(
     onDismiss: () -> Unit,
 ) {
     var editando by remember(task.id) { mutableStateOf(false) }
+    var confirmandoExclusao by remember(task.id) { mutableStateOf(false) }
     // O id do anexo cujo link esta sendo pedido, para mostrar o progresso e nao pedir dois de uma vez.
     var abrindoAnexo by remember(task.id) { mutableStateOf<String?>(null) }
     var erroAnexo by remember(task.id) { mutableStateOf<String?>(null) }
@@ -2063,13 +2310,17 @@ private fun TaskDetailsDialog(
     // O LocalUriHandler, e nao o openExternalUrl da plataforma: a abertura no iOS fica com a
     // implementacao do proprio Compose, e a chamada compila e roda na previa desktop.
     val abridor = LocalUriHandler.current
-    AlertDialog(
+    if (!editando) ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(task.title, fontWeight = FontWeight.ExtraBold) },
-        text = {
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.9f).padding(horizontal = 20.dp)) {
+            Text(task.title, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(bottom = 14.dp))
             // Rolagem porque checklist e anexos juntos passam da altura do dialogo num iPhone pequeno.
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (task.description.isNotBlank()) Text(task.description)
@@ -2262,15 +2513,38 @@ private fun TaskDetailsDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Fechar") }
-        },
-        // Ocorrencia projetada nao tem linha no servidor, entao nao ha o que editar nela.
-        dismissButton = if (task.canEdit && !ehProjecao(task)) ({
-            TextButton(onClick = { editando = true }) { Text("Editar") }
-        }) else null,
-    )
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.End) {
+                if (task.canDelete && !ehProjecao(task)) {
+                    TextButton(onClick = { confirmandoExclusao = true }) {
+                        Text("Excluir", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (task.canEdit && !ehProjecao(task)) {
+                    TextButton(onClick = { editando = true }) { Text("Editar") }
+                }
+                TextButton(onClick = onDismiss) { Text("Fechar") }
+            }
+        }
+    }
+
+    if (confirmandoExclusao) {
+        TaskDeleteDialog(
+            task = task,
+            onDismiss = { confirmandoExclusao = false },
+            onDelete = {
+                store.deleteTask(task.id)
+                confirmandoExclusao = false
+                onTaskChanged(null)
+                onDismiss()
+            },
+            onDeleteSeries = {
+                store.deleteTaskSeries(task.id)
+                confirmandoExclusao = false
+                onTaskChanged(null)
+                onDismiss()
+            },
+        )
+    }
 
     if (editando) {
         TaskEditorDialog(
@@ -2365,6 +2639,138 @@ private fun TaskDeleteDialog(
 }
 
 @Composable
+private fun AndroidStyleTaskCard(
+    task: PopTask,
+    isCompleting: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+    onReorderStep: ((Int) -> Unit)? = null,
+) {
+    var dragging by remember(task.id) { mutableStateOf(false) }
+    var dragOffset by remember(task.id) { mutableStateOf(0f) }
+    val latestReorderStep = rememberUpdatedState(onReorderStep)
+    val urgent = task.priority == Priority.Urgent && task.aberta
+    val light = MaterialTheme.colorScheme.background.luminance() > .5f
+    val cardColor by animateColorAsState(
+        targetValue = when {
+            task.completed -> MaterialTheme.colorScheme.surfaceVariant
+            urgent -> if (light) Color(0xFFD63843) else Color(0xFFB52D3A)
+            else -> MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(260),
+        label = "task-card-color",
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = if (isCompleting) .94f else if (dragging) 1.03f else 1f,
+        animationSpec = spring(dampingRatio = .65f, stiffness = 360f),
+        label = "task-card-scale",
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (task.completed) 1f else .55f,
+        animationSpec = spring(dampingRatio = .65f, stiffness = 250f),
+        label = "task-check-scale",
+    )
+    val mainText = if (urgent) Color.White else MaterialTheme.colorScheme.onSurface
+    val secondaryText = if (urgent) Color.White.copy(alpha = .84f) else MaterialTheme.colorScheme.onSurfaceVariant
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        modifier = Modifier.fillMaxWidth().height(82.dp).scale(cardScale)
+            .graphicsLayer {
+                translationY = dragOffset
+                shadowElevation = if (dragging) 18f else 0f
+            }
+            .then(if (onReorderStep != null) Modifier.pointerInput(task.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragging = true; dragOffset = 0f },
+                    onDragEnd = { dragging = false; dragOffset = 0f },
+                    onDragCancel = { dragging = false; dragOffset = 0f },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragOffset += amount.y
+                        val threshold = size.height * .52f
+                        if (dragOffset <= -threshold) {
+                            latestReorderStep.value?.invoke(-1)
+                            dragOffset = 0f
+                        } else if (dragOffset >= threshold) {
+                            latestReorderStep.value?.invoke(1)
+                            dragOffset = 0f
+                        }
+                    },
+                )
+            } else Modifier)
+            .clickable(onClick = onOpen),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxSize().padding(start = 14.dp, end = 60.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape).clickable(
+                        enabled = task.canComplete && !task.canceled && (!task.awaitingReview || task.isReviewer),
+                        onClick = onToggle,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(22.dp)
+                            .background(if (task.completed) PopBlue else Color.Transparent, CircleShape)
+                            .border(
+                                2.dp,
+                                if (task.completed) PopBlue else if (urgent) Color.White.copy(alpha = .72f) else secondaryText.copy(alpha = .6f),
+                                CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (task.awaitingReview && !task.isReviewer) Icons.Rounded.HourglassEmpty else Icons.Rounded.Check,
+                            if (task.completed) "Reabrir" else "Concluir",
+                            tint = if (task.completed) Color.White else if (task.awaitingReview) secondaryText else Color.Transparent,
+                            modifier = Modifier.size(15.dp).scale(checkScale),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(task.title, color = mainText, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (task.recurrence != RecurrenceKind.None) {
+                            Icon(Icons.Rounded.Repeat, "Tarefa recorrente", tint = secondaryText, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        if (task.description.isNotBlank()) {
+                            Icon(Icons.Rounded.Description, "Possui anotação", tint = secondaryText, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        if (task.attachmentName.isNotBlank() || task.panelAttachments.isNotEmpty()) {
+                            Icon(Icons.Rounded.AttachFile, "Possui anexo", tint = secondaryText, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            if (task.awaitingReview) "Aguardando revisão" else
+                                listOf(rotuloDePrazo(task), task.dueTime).filter(String::isNotBlank).joinToString(", "),
+                            color = if (task.aberta && task.dueDate < todayIso() && !urgent) PopRed else secondaryText,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Text(
+                task.priority.label,
+                color = if (urgent) Color.White else priorityColor(task.priority),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 9.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun TaskRow(
     task: PopTask,
     /**
@@ -2388,7 +2794,13 @@ private fun TaskRow(
     onToggle: () -> Unit,
     onMove: (AssignmentTarget) -> Unit,
     onDelete: () -> Unit,
+    isCompleting: Boolean = false,
+    onReorderStep: ((Int) -> Unit)? = null,
 ) {
+    if (horario == null) {
+        AndroidStyleTaskCard(task, isCompleting, onOpen, onToggle, onReorderStep)
+        return
+    }
     val isUrgent = task.priority == Priority.Urgent && task.aberta
     val isOverdue = task.aberta && task.dueDate < todayIso()
     // Mesma correcao aplicada ao CompactTaskRow da tela inicial: urgencia marcada por contorno, e
@@ -2635,6 +3047,7 @@ private fun TaskRow(
 @Composable
 private fun SwipeableTaskRow(
     task: PopTask,
+    isCompleting: Boolean = false,
     moveTargets: List<AssignmentTarget>,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
@@ -2669,6 +3082,7 @@ private fun SwipeableTaskRow(
     ) {
         TaskRow(
             task = task,
+            isCompleting = isCompleting,
             moveTargets = moveTargets,
             onOpen = onOpen,
             onToggle = onToggle,
@@ -4975,11 +5389,15 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
         onDismiss()
     }
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Nova tarefa" else "Editar tarefa") },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.92f).padding(horizontal = 20.dp)) {
+            Text(if (existing == null) "Nova tarefa" else "Editar tarefa",
+                fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 12.dp))
+            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("Título") }, modifier = Modifier.fillMaxWidth()) }
                 item { OutlinedTextField(description, { description = it }, label = { Text("Descrição") }, minLines = 2, modifier = Modifier.fillMaxWidth()) }
                 item {
@@ -5296,8 +5714,9 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                     }
                 }
             }
-        },
-        confirmButton = {
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+                Spacer(Modifier.weight(1f))
             Button(
                 // O painel web exige 3 caracteres no titulo (pop-organize.functions.ts:88). O
                 // endpoint movel nao valida, entao sem isto o iPhone criaria uma tarefa que o
@@ -5331,9 +5750,9 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                     }
                 },
             ) { Text(if (existing == null) "Criar tarefa" else "Salvar") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
-    )
+            }
+        }
+    }
 
     if (mostrarEscopoDaData) {
         AlertDialog(

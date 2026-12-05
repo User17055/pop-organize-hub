@@ -437,6 +437,21 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         platform.playActionSound()
     }
 
+    /** Reordena a lista visivel sem mudar o destino nem os dados da tarefa. */
+    fun reorderTask(taskId: String, targetId: String, placeAfter: Boolean) {
+        if (taskId == targetId) return
+        update {
+            val ordered = tasks.toMutableList()
+            val sourceIndex = ordered.indexOfFirst { it.id == taskId }
+            if (sourceIndex < 0) return@update this
+            val source = ordered.removeAt(sourceIndex)
+            val targetIndex = ordered.indexOfFirst { it.id == targetId }
+            if (targetIndex < 0) return@update this
+            ordered.add(if (placeAfter) targetIndex + 1 else targetIndex, source)
+            copy(tasks = ordered)
+        }
+    }
+
     /**
      * Exclui TODAS as ocorrencias da mesma serie.
      *

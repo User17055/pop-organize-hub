@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -31,6 +32,9 @@ import platform.AuthenticationServices.ASPresentationAnchor
 import platform.Foundation.*
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIActivityViewController
+import platform.UIKit.UIDocumentPickerDelegateProtocol
+import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
@@ -42,8 +46,10 @@ import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
+import platform.UniformTypeIdentifiers.UTTypeItem
 import platform.darwin.NSObject
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 fun MainViewController(): UIViewController = ComposeUIViewController {
     PopOrganizeApp(IosPlatformServices)
@@ -61,6 +67,7 @@ private object IosPlatformServices : PopPlatformServices {
     private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var appleDelegate: AppleAuthorizationDelegate? = null
     private var foregroundObserver: Any? = null
+    private var documentDelegate: DocumentPickerDelegate? = null
     // Sem `encodeDefaults = true` de proposito: era ele que quebrava o login com Apple.
     //
     // A Apple so entrega nome e e-mail no objeto de credencial na PRIMEIRA autorizacao. Da segunda
@@ -91,6 +98,62 @@ private object IosPlatformServices : PopPlatformServices {
 
     override fun saveState(value: String) {
         NSUserDefaults.standardUserDefaults.setObject(value, forKey = STATE_KEY)
+    }
+
+    override suspend fun pickAttachment(): PickedAttachment? {
+        val url = suspendCancellableCoroutine<NSURL?> { continuation ->
+            val delegate = DocumentPickerDelegate { selected ->
+                documentDelegate = null
+                if (continuation.isActive) continuation.resume(selected)
+            }
+            documentDelegate = delegate
+            val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeItem))
+            picker.delegate = delegate
+            picker.allowsMultipleSelection = false
+            val presenter = keyWindow()?.rootViewController
+            if (presenter == null) {
+                documentDelegate = null
+                continuation.resumeWithException(IllegalStateException("Não foi possível abrir os arquivos."))
+            } else {
+                presenter.presentViewController(picker, animated = true, completion = null)
+            }
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            val access = url.startAccessingSecurityScopedResource()
+            try {
+                val data = NSData.dataWithContentsOfURL(url)
+                    ?: throw IllegalArgumentException("Não foi possível ler o arquivo selecionado.")
+                if (data.length > 20uL * 1024uL * 1024uL) {
+                    throw IllegalArgumentException("O anexo deve ter no máximo 20 MB.")
+                }
+                val extension = url.pathExtension?.lowercase().orEmpty()
+                val mime = when (extension) {
+                    "pdf" -> "application/pdf"
+                    "jpg", "jpeg" -> "image/jpeg"
+                    "png" -> "image/png"
+                    "txt" -> "text/plain"
+                    else -> "application/octet-stream"
+                }
+                PickedAttachment(url.lastPathComponent ?: "Anexo selecionado", mime,
+                    data.base64EncodedStringWithOptions(0uL))
+            } finally {
+                if (access) url.stopAccessingSecurityScopedResource()
+            }
+        }
+    }
+
+    override fun openAttachment(name: String, encodedData: String, mimeType: String): Boolean {
+        if (encodedData.isBlank()) return false
+        val data = NSData.create(base64EncodedString = encodedData, options = 0uL) ?: return false
+        val safeName = name.ifBlank { "anexo" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val path = NSTemporaryDirectory() + "pop-attachment-" + safeName
+        if (!data.writeToFile(path, atomically = true)) return false
+        val url = NSURL.fileURLWithPath(path)
+        val presenter = keyWindow()?.rootViewController ?: return false
+        presenter.presentViewController(
+            UIActivityViewController(activityItems = listOf(url), applicationActivities = null),
+            animated = true, completion = null)
+        return true
     }
 
     override suspend fun signInWithGoogle(): AuthResult =
@@ -329,6 +392,16 @@ private object IosPlatformServices : PopPlatformServices {
         val application = UIApplication.sharedApplication
         return application.keyWindow
             ?: application.windows.filterIsInstance<UIWindow>().firstOrNull()
+    }
+}
+
+private class DocumentPickerDelegate(private val complete: (NSURL?) -> Unit) : NSObject(), UIDocumentPickerDelegateProtocol {
+    override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
+        complete(didPickDocumentsAtURLs.firstOrNull() as? NSURL)
+    }
+
+    override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
+        complete(null)
     }
 }
 

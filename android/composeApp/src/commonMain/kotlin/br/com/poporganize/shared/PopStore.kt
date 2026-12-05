@@ -360,6 +360,7 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         // pessoa) e a duracao vai no formato que o `parseTaskDuration` do servidor le.
         reminder: String = SEM_LEMBRETE,
         duration: String = SEM_DURACAO,
+        attachment: PickedAttachment? = null,
     ) {
         val taskId = newId("task")
         // Teto de TRES, e ele e rigido do outro lado: o schema movel tem `.max(3)` em `assignees`
@@ -408,6 +409,9 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
             // Os tetos do schema movel (`max(200)` e `max(100)`): acima, a carga inteira e recusada.
             reminder = reminder.trim().take(200),
             duration = duration.trim().take(100),
+            attachmentName = attachment?.name.orEmpty().take(500),
+            attachmentMimeType = attachment?.mimeType.orEmpty().take(200),
+            attachmentData = attachment?.encodedData.orEmpty(),
         )
         update { copy(tasks = listOf(task) + tasks) }
         platform.playActionSound()
@@ -438,6 +442,8 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         // Nulo = nao mexeu, e o valor atual volta intacto.
         reminder: String? = null,
         duration: String? = null,
+        attachment: PickedAttachment? = null,
+        removeAttachment: Boolean = false,
     ) {
         val alvo = state.tasks.firstOrNull { it.id == taskId } ?: return
         if (!alvo.canEdit) return
@@ -456,6 +462,10 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
                             editada.copy(
                                 reminder = reminder?.trim()?.take(200) ?: editada.reminder,
                                 duration = duration?.trim()?.take(100) ?: editada.duration,
+                                attachmentName = if (removeAttachment) "" else attachment?.name?.take(500) ?: editada.attachmentName,
+                                attachmentUri = if (removeAttachment || attachment != null) "" else editada.attachmentUri,
+                                attachmentMimeType = if (removeAttachment) "" else attachment?.mimeType?.take(200) ?: editada.attachmentMimeType,
+                                attachmentData = if (removeAttachment) "" else attachment?.encodedData ?: editada.attachmentData,
                             )
                         }
                     }
@@ -1144,6 +1154,11 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
 
     private fun persist() = platform.saveState(json.encodeToString(state))
 
+    suspend fun pickAttachment(): PickedAttachment? = platform.pickAttachment()
+
+    fun openAttachment(name: String, encodedData: String, mimeType: String): Boolean =
+        platform.openAttachment(name, encodedData, mimeType)
+
     /**
      * Pede o link de um anexo enviado pelo painel. O Safari nao leva o token do aparelho, entao o
      * servidor devolve um endereco de poucos minutos (`createMobileAttachmentLink`) e o download
@@ -1278,6 +1293,9 @@ internal fun ApiTask.toPopTask(kind: WorkspaceKind, companyId: String?) = PopTas
     assignedBy = assignedBy,
     reminder = reminder,
     attachmentName = attachmentName,
+    attachmentUri = attachmentUri,
+    attachmentMimeType = attachmentMimeType,
+    attachmentData = attachmentData,
     duration = duration,
     // Servidor antigo nao manda: nao cancelada, sem justificativa, e sem o botao de justificar.
     canceled = canceled == true,
@@ -1465,6 +1483,9 @@ internal fun PopTask.toApiTask() = ApiTask(
     assignedBy = assignedBy,
     reminder = reminder,
     attachmentName = attachmentName,
+    attachmentUri = attachmentUri,
+    attachmentMimeType = attachmentMimeType,
+    attachmentData = attachmentData,
     duration = duration,
     createdBy = createdBy,
     recurrence = wireRule(),

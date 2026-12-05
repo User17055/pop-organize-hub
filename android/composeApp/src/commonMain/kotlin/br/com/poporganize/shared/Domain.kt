@@ -256,6 +256,9 @@ data class PopTask(
     val assignedBy: String = "",
     val reminder: String = "Sem lembrete",
     val attachmentName: String = "",
+    val attachmentUri: String = "",
+    val attachmentMimeType: String = "",
+    val attachmentData: String = "",
     val duration: String = "Sem duração",
 
     // Justificativa (F11). So de leitura; ver a nota no ApiTask. No FIM e com default porque o
@@ -376,6 +379,9 @@ interface PopPlatformServices {
      */
     fun observeForeground(onForeground: () -> Unit) {}
 
+    suspend fun pickAttachment(): PickedAttachment? = null
+    fun openAttachment(name: String, encodedData: String, mimeType: String): Boolean = false
+
     fun applyTheme(light: Boolean)
     fun playActionSound()
     fun openSupportEmail()
@@ -383,6 +389,8 @@ interface PopPlatformServices {
 }
 
 data class AppUpdate(val version: String, val storeUrl: String)
+
+data class PickedAttachment(val name: String, val mimeType: String, val encodedData: String)
 
 data class ApiResponse(val status: Int, val body: String) {
     val successful: Boolean get() = status in 200..299
@@ -516,6 +524,9 @@ data class ApiTask(
     val recurrence: String = "Não repetir",
     val reminder: String = "Sem lembrete",
     val attachmentName: String = "",
+    val attachmentUri: String = "",
+    val attachmentMimeType: String = "",
+    val attachmentData: String = "",
     val dueTime: String = "",
     val duration: String = "Sem duração",
     val recurrenceRule: String = "Não repetir",

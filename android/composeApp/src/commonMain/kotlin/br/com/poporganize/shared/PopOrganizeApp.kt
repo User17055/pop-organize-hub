@@ -2508,6 +2508,20 @@ private fun TaskDetailsDialog(
                         }
                     }
                 }
+                if (task.attachmentName.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Anexo", fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                        if (!store.openAttachment(task.attachmentName, task.attachmentData, task.attachmentMimeType)) {
+                            erroAnexo = "Não foi possível abrir este anexo no iPhone."
+                        }
+                    }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.AttachFile, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(task.attachmentName, modifier = Modifier.weight(1f).padding(start = 8.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Rounded.Download, "Abrir anexo", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 // Os anexos enviados pelo painel (F9). Tocar pede um link curto ao servidor e o abre
                 // no Safari, que baixa o arquivo; anexo antigo, sem arquivo guardado, so mostra o nome.
                 if (task.panelAttachments.isNotEmpty()) {
@@ -2566,13 +2580,10 @@ private fun TaskDetailsDialog(
                             }
                         }
                     }
-                    erroAnexo?.let { mensagem ->
-                        Text(
-                            mensagem,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                }
+                erroAnexo?.let { mensagem ->
+                    Text(mensagem, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.End) {
@@ -5830,6 +5841,12 @@ private fun SeletorDeDias(regra: RecurrenceKind, dias: Set<String>, onChange: (S
 private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismiss: () -> Unit) {
     var title by remember { mutableStateOf(existing?.title.orEmpty()) }
     var description by remember { mutableStateOf(existing?.description.orEmpty()) }
+    var pickedAttachment by remember(existing?.id) { mutableStateOf<PickedAttachment?>(null) }
+    var removeAttachment by remember(existing?.id) { mutableStateOf(false) }
+    var pickingAttachment by remember { mutableStateOf(false) }
+    var attachmentError by remember { mutableStateOf<String?>(null) }
+    val attachmentScope = rememberCoroutineScope()
+    val shownAttachmentName = if (removeAttachment) "" else pickedAttachment?.name ?: existing?.attachmentName.orEmpty()
     var dueDate by remember { mutableStateOf(existing?.dueDate ?: todayIso()) }
     var dueTime by remember { mutableStateOf(existing?.dueTime.orEmpty()) }
     var mostrarSeletorDeHora by remember { mutableStateOf(false) }
@@ -5931,6 +5948,8 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                 novosDias = diasDaRepeticao,
                 reminder = lembrete.takeIf { it != lembreteInicial },
                 duration = rotuloDaDuracao(duracao).takeIf { duracao != duracaoInicial },
+                attachment = pickedAttachment,
+                removeAttachment = removeAttachment,
             )
         }
         onDismiss()
@@ -5947,6 +5966,39 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("Título") }, modifier = Modifier.fillMaxWidth()) }
                 item { OutlinedTextField(description, { description = it }, label = { Text("Descrição") }, minLines = 2, modifier = Modifier.fillMaxWidth()) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(enabled = !pickingAttachment, onClick = {
+                            pickingAttachment = true
+                            attachmentError = null
+                            attachmentScope.launch {
+                                runCatching { store.pickAttachment() }
+                                    .onSuccess { picked ->
+                                        if (picked != null) {
+                                            pickedAttachment = picked
+                                            removeAttachment = false
+                                        }
+                                    }
+                                    .onFailure { attachmentError = it.message ?: "Não foi possível ler o anexo." }
+                                pickingAttachment = false
+                            }
+                        }) {
+                            Icon(Icons.Rounded.AttachFile, null)
+                            Text(if (shownAttachmentName.isBlank()) "Adicionar anexo" else "Trocar anexo",
+                                modifier = Modifier.padding(start = 6.dp))
+                        }
+                        if (shownAttachmentName.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(shownAttachmentName, modifier = Modifier.weight(1f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                IconButton(onClick = { pickedAttachment = null; removeAttachment = true }) {
+                                    Icon(Icons.Rounded.Close, "Remover anexo")
+                                }
+                            }
+                        }
+                        attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                    }
+                }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         // Mesmo padrao do campo de hora, logo abaixo: tocar abre o seletor, e a camada
@@ -6288,6 +6340,7 @@ private fun TaskEditorDialog(store: PopStore, existing: PopTask? = null, onDismi
                             responsaveis = responsaveis,
                             reminder = lembrete,
                             duration = rotuloDaDuracao(duracao),
+                            attachment = pickedAttachment,
                         )
                         onDismiss()
                     } else if (ehRecorrente && dataMudou && !recorrenciaMudou && podeRecorrencia) {

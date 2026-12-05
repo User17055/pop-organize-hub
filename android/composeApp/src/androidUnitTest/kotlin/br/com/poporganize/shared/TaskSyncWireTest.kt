@@ -19,6 +19,15 @@ class TaskSyncWireTest {
         assertEquals("Novo", mutation.title); assertEquals(base.assignees, mutation.assignees)
         assertEquals("Hoje", mutation.dueLabel); assertEquals("d1", mutation.assignmentTargetId)
     }
+    @Test fun editingTaskKeepsAttachmentBytes() {
+        val withAttachment = base.copy(attachmentName = "recibo.pdf", attachmentUri = "content://recibo",
+            attachmentMimeType = "application/pdf", attachmentData = "YWJj")
+        val local = withAttachment.toPopTask(WorkspaceKind.Company, "c1").copy(title = "Novo").toApiTask()
+        val mutation = wire.mutation(withAttachment, local)!!
+        assertEquals("recibo.pdf", mutation.attachmentName)
+        assertEquals("application/pdf", mutation.attachmentMimeType)
+        assertEquals("YWJj", mutation.attachmentData)
+    }
     @Test fun remotePermissionRevocationSurvivesNormalization() {
         val local = base.toPopTask(WorkspaceKind.Company, "c1").copy(title = "Local").toApiTask()
         val result = wire.reconcile(base, local, base.copy(title = "Site", canEdit = false))

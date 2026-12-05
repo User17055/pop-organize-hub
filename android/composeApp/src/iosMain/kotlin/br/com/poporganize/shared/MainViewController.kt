@@ -35,6 +35,11 @@ import platform.AuthenticationServices.ASPresentationAnchor
 import platform.Foundation.*
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
+import platform.PhotosUI.PHPickerConfiguration
+import platform.PhotosUI.PHPickerFilter
+import platform.PhotosUI.PHPickerResult
+import platform.PhotosUI.PHPickerViewController
+import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIActivityViewController
@@ -80,6 +85,7 @@ private object IosPlatformServices : PopPlatformServices {
     private var appleDelegate: AppleAuthorizationDelegate? = null
     private var foregroundObserver: Any? = null
     private var documentDelegate: DocumentPickerDelegate? = null
+    private var photoDelegate: PhotoPickerDelegate? = null
     // Sem `encodeDefaults = true` de proposito: era ele que quebrava o login com Apple.
     //
     // A Apple so entrega nome e e-mail no objeto de credencial na PRIMEIRA autorizacao. Da segunda
@@ -159,12 +165,36 @@ private object IosPlatformServices : PopPlatformServices {
     }
 
     override suspend fun pickProfilePhoto(): String? {
-        val url = pickDocumentUrl(imageOnly = true) ?: return null
-        val data = withContext(Dispatchers.Default) {
-            val access = url.startAccessingSecurityScopedResource()
-            try { NSData.dataWithContentsOfURL(url) }
-            finally { if (access) url.stopAccessingSecurityScopedResource() }
-        } ?: throw IllegalArgumentException("Não foi possível ler a foto selecionada.")
+        val data = suspendCancellableCoroutine<NSData?> { continuation ->
+            val delegate = PhotoPickerDelegate { result ->
+                if (result == null) {
+                    photoDelegate = null
+                    if (continuation.isActive) continuation.resume(null)
+                } else {
+                    result.itemProvider.loadDataRepresentationForTypeIdentifier(UTTypeImage.identifier) { selected, error ->
+                        mainScope.launch {
+                            photoDelegate = null
+                            if (continuation.isActive) {
+                                if (selected != null) continuation.resume(selected)
+                                else continuation.resumeWithException(IllegalArgumentException(
+                                    error?.localizedDescription ?: "Não foi possível ler a foto selecionada."))
+                            }
+                        }
+                    }
+                }
+            }
+            photoDelegate = delegate
+            val configuration = PHPickerConfiguration().apply {
+                selectionLimit = 1
+                filter = PHPickerFilter.imagesFilter
+            }
+            val picker = PHPickerViewController(configuration = configuration).apply { this.delegate = delegate }
+            val presenter = keyWindow()?.rootViewController
+            if (presenter == null) {
+                photoDelegate = null
+                continuation.resumeWithException(IllegalStateException("Não foi possível abrir as fotos."))
+            } else presenter.presentViewController(picker, animated = true, completion = null)
+        } ?: return null
         return withContext(Dispatchers.Main) {
             val image = UIImage.imageWithData(data)
                 ?: throw IllegalArgumentException("Selecione uma imagem válida.")
@@ -459,6 +489,14 @@ private class DocumentPickerDelegate(private val complete: (NSURL?) -> Unit) : N
 
     override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
         complete(null)
+    }
+}
+
+private class PhotoPickerDelegate(private val complete: (PHPickerResult?) -> Unit) :
+    NSObject(), PHPickerViewControllerDelegateProtocol {
+    override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
+        picker.dismissViewControllerAnimated(true, completion = null)
+        complete(didFinishPicking.firstOrNull() as? PHPickerResult)
     }
 }
 

@@ -1170,6 +1170,8 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
 
     suspend fun pickAttachment(): PickedAttachment? = platform.pickAttachment()
 
+    suspend fun loadProfileImage(photoUrl: String): ByteArray? = platform.loadProfileImage(photoUrl)
+
     fun openAttachment(name: String, encodedData: String, mimeType: String): Boolean =
         platform.openAttachment(name, encodedData, mimeType)
 

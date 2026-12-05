@@ -5234,6 +5234,11 @@ private fun PermissionGroupEditor(
 @Composable
 private fun AccountCard(store: PopStore) {
     val user = store.state.currentUser
+    val photoUrl = user?.avatarUrl.orEmpty()
+    val profileImage by produceState<ImageBitmap?>(null, photoUrl) {
+        value = if (photoUrl.isBlank()) null else
+            runCatching { store.loadProfileImage(photoUrl)?.decodeToImageBitmap() }.getOrNull()
+    }
     val name = user?.name?.trim().orEmpty().ifBlank { "Visitante" }
     val tasks = store.visibleTasks
     // Sem `remember`, pelo mesmo motivo do DashboardScreen: congelado, o cartao de conta seguiria
@@ -5253,7 +5258,10 @@ private fun AccountCard(store: PopStore) {
                 Modifier.size(52.dp).clip(CircleShape).background(PopBrandGradient),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(initialsOf(name), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (profileImage != null) Image(profileImage!!, "Foto de perfil",
+                    Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Text(initialsOf(name), color = Color.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold)
             }
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Text(

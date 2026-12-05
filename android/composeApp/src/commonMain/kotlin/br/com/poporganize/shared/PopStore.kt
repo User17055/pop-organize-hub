@@ -502,14 +502,22 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
 
     // O setor vem do dialogo (F7). Ate o build 20 era sempre o primeiro da lista, e a pessoa caia
     // num setor que ninguem escolheu. Nulo continua caindo no primeiro, para nao travar o convite.
-    fun addMember(name: String, email: String, role: String, sectorId: String? = null) {
+    fun addMember(
+        name: String,
+        email: String,
+        role: String,
+        sectorId: String? = null,
+        groupIds: List<String> = emptyList(),
+        permissionGroupId: String = "",
+        canCreateTasks: Boolean = true,
+    ) {
         val sectorId = sectorId ?: selectedCompany?.sectors?.firstOrNull()?.id
         if (sectorId == null) {
             message = "Cadastre um setor no painel web antes de convidar uma pessoa."
             return
         }
         mutateWorkspace(
-            """{"action":"inviteEmployee","name":${json.encodeToString(name.trim())},"email":${json.encodeToString(email.trim())},"role":${json.encodeToString(role.trim())},"departmentId":${json.encodeToString(sectorId)},"groupIds":[]}""",
+            """{"action":"inviteEmployee","name":${json.encodeToString(name.trim())},"email":${json.encodeToString(email.trim())},"role":${json.encodeToString(role.trim())},"departmentId":${json.encodeToString(sectorId)},"groupIds":${json.encodeToString(groupIds)},"permissionGroupId":${json.encodeToString(permissionGroupId)},"canCreateTasks":$canCreateTasks}""",
             "Convite enviado.",
         )
     }
@@ -540,6 +548,44 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
             "Pessoa atualizada.",
         )
     }
+
+    fun updateMemberFull(
+        member: CompanyMember,
+        sectorId: String,
+        role: String,
+        groupIds: List<String>,
+        permissionGroupId: String,
+        canCreateTasks: Boolean,
+    ) = mutateWorkspace(
+        """{"action":"updateEmployee","employeeId":${json.encodeToString(member.id)},"departmentId":${json.encodeToString(sectorId)},"role":${json.encodeToString(role.trim())},"groupIds":${json.encodeToString(groupIds)},"permissionGroupId":${json.encodeToString(permissionGroupId)},"canCreateTasks":$canCreateTasks}""",
+        "Pessoa atualizada.",
+    )
+
+    fun removeMember(memberId: String) = mutateWorkspace(
+        """{"action":"removeEmployee","employeeId":${json.encodeToString(memberId)}}""",
+        "Pessoa removida.",
+    )
+
+    fun resendInvitation(invitationId: String) = mutateWorkspace(
+        """{"action":"resendInvitation","invitationId":${json.encodeToString(invitationId)}}""",
+        "Convite reenviado.",
+    )
+
+    fun savePermissionGroup(
+        groupId: String?,
+        name: String,
+        description: String,
+        permissions: List<String>,
+        memberIds: List<String>,
+    ) = mutateWorkspace(
+        """{"action":"${if (groupId == null) "createPermissionGroup" else "updatePermissionGroup"}","id":${json.encodeToString(groupId.orEmpty())},"name":${json.encodeToString(name.trim())},"description":${json.encodeToString(description.trim())},"permissions":${json.encodeToString(permissions)},"memberIds":${json.encodeToString(memberIds)}}""",
+        if (groupId == null) "Grupo de permissão criado." else "Grupo de permissão atualizado.",
+    )
+
+    fun deletePermissionGroup(groupId: String) = mutateWorkspace(
+        """{"action":"deletePermissionGroup","id":${json.encodeToString(groupId)}}""",
+        "Grupo de permissão excluído.",
+    )
 
     fun addSector(name: String, description: String) = mutateWorkspace(
         """{"action":"createDepartment","name":${json.encodeToString(name.trim())},"description":${json.encodeToString(description.trim())}}""",
@@ -754,10 +800,13 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
                         pending = employee.pending,
                         groupIds = employee.groupIds,
                         isOwner = employee.isOwner,
+                        permissionGroupId = employee.permissionGroupId,
+                        canCreateTasks = employee.canCreateTasks,
                     )
                 },
                 sectors = workspace.sectors,
                 groups = workspace.groups,
+                permissionGroups = workspace.permissionGroups,
                 permissions = workspace.toPermissions(),
             )
         }

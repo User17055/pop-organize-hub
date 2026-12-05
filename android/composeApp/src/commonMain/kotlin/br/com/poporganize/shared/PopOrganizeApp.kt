@@ -168,6 +168,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
@@ -774,7 +776,7 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
     More("Mais", Icons.Rounded.MoreHoriz),
 }
 
-private enum class MorePage { Menu, Team, Sectors, Groups, Settings }
+private enum class MorePage { Menu, Team, Sectors, Groups, Reports, Permissions, Settings }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -953,6 +955,8 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                             MorePage.Team -> "Equipe"
                             MorePage.Sectors -> "Setores"
                             MorePage.Groups -> "Grupos"
+                            MorePage.Reports -> "Relatórios"
+                            MorePage.Permissions -> "Permissões"
                             MorePage.Settings -> "Configurações"
                             MorePage.Menu -> "Mais"
                         },
@@ -967,6 +971,10 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                         MorePage.Sectors -> if (store.permissions.canViewDepartments) SectorsScreen(store)
                             else MoreScreen(store = store, onPage = { morePage = it })
                         MorePage.Groups -> if (store.permissions.canViewGroups) GroupsScreen(store)
+                            else MoreScreen(store = store, onPage = { morePage = it })
+                        MorePage.Reports -> if (store.permissions.canViewReports) ReportsScreen(store)
+                            else MoreScreen(store = store, onPage = { morePage = it })
+                        MorePage.Permissions -> if (store.permissions.canManagePermissions) PermissionsScreen(store)
                             else MoreScreen(store = store, onPage = { morePage = it })
                         MorePage.Settings -> SettingsScreen(store, platform)
                     }
@@ -4672,7 +4680,9 @@ private fun MoreScreen(store: PopStore, onPage: (MorePage) -> Unit) {
             inCompany &&
             (store.permissions.canViewEmployees ||
                 store.permissions.canViewDepartments ||
-                store.permissions.canViewGroups)
+                store.permissions.canViewGroups ||
+                store.permissions.canViewReports ||
+                store.permissions.canManagePermissions)
         ) {
             item { SectionTitle("Empresa") }
             if (store.permissions.canViewEmployees) {
@@ -4702,10 +4712,372 @@ private fun MoreScreen(store: PopStore, onPage: (MorePage) -> Unit) {
                     ) { onPage(MorePage.Groups) }
                 }
             }
+            if (store.permissions.canViewReports) {
+                item {
+                    MoreItem(
+                        Icons.Rounded.TaskAlt,
+                        "Relatórios",
+                        "Indicadores e situação das tarefas",
+                    ) { onPage(MorePage.Reports) }
+                }
+            }
+            if (store.permissions.canManagePermissions) {
+                item {
+                    MoreItem(Icons.Rounded.Settings, "Permissões", "Grupos e acesso da equipe") {
+                        onPage(MorePage.Permissions)
+                    }
+                }
+            }
         }
         item { SectionTitle("Aplicativo") }
         if (store.state.apiToken != null) item { MoreItem(Icons.Rounded.Sync, "Sincronização", "Revisar alterações pendentes") { showSyncReview = true } }
         item { MoreItem(Icons.Rounded.Settings, "Configurações", "Tema, conta e suporte") { onPage(MorePage.Settings) } }
+    }
+}
+
+private enum class ReportTab { Sectors, Groups, People }
+
+private data class ReportTarget(
+    val id: String,
+    val name: String,
+    val tasks: List<PopTask>,
+)
+
+@Composable
+private fun ReportsScreen(store: PopStore) {
+    val company = store.selectedCompany ?: return
+    val today = todayDate()
+    val reportTasks = store.visibleTasks.filterNot { task ->
+        !task.completed && task.recurrenceOccurrence > 1 &&
+            parseIsoDate(task.dueDate)?.let { daysBetween(today, it) > 0 } == true
+    }
+    val sectorStats = company.sectors.map { sector ->
+        ReportTarget(sector.id, sector.name, reportTasks.filter { sector.id in setoresDaTarefa(it, company) })
+    }.sortedByDescending { it.tasks.size }
+    val groupStats = company.groups.map { group ->
+        ReportTarget(group.id, group.name, reportTasks.filter {
+            it.assignment.kind == AssignmentKind.Group &&
+                (it.assignment.id == group.id || it.assignment.label == group.name)
+        })
+    }.sortedByDescending { it.tasks.size }
+    val peopleStats = company.activeMembers.map { member ->
+        ReportTarget(member.id, member.name, reportTasks.filter { task ->
+            responsaveisDaTarefa(task).any { it.equals(member.name, ignoreCase = true) }
+        })
+    }.sortedByDescending { it.tasks.size }
+    var tab by remember { mutableStateOf(ReportTab.Sectors) }
+    var selectedFilter by remember { mutableStateOf<String?>(null) }
+    var selectedTargetKey by remember { mutableStateOf<Pair<ReportTab, String>?>(null) }
+    var openedTask by remember { mutableStateOf<PopTask?>(null) }
+    val selectedTarget = selectedTargetKey?.let { (kind, id) ->
+        val targets = when (kind) {
+            ReportTab.Sectors -> sectorStats
+            ReportTab.Groups -> groupStats
+            ReportTab.People -> peopleStats
+        }
+        targets.firstOrNull { it.id == id }
+    }
+
+    fun openList(filter: String, target: ReportTarget? = null) {
+        selectedFilter = filter
+        selectedTargetKey = target?.let { tab to it.id }
+    }
+
+    if (selectedFilter != null) {
+        val source = selectedTarget?.tasks ?: reportTasks
+        val filtered = source.filter { task ->
+            when (selectedFilter) {
+                "Concluídas" -> task.completed
+                "Pendentes" -> task.aberta
+                "Atrasadas" -> task.aberta && parseIsoDate(task.dueDate)?.let { daysBetween(it, today) > 0 } == true
+                "Hoje" -> task.aberta && parseIsoDate(task.dueDate) == today
+                else -> true
+            }
+        }
+        LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selectedFilter = null; selectedTargetKey = null }) {
+                        Icon(Icons.Rounded.ArrowBack, "Voltar")
+                    }
+                    Column {
+                        Text(selectedTarget?.name ?: selectedFilter.orEmpty(), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        Text("${filtered.size} tarefas", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                }
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Todas", "Concluídas", "Pendentes", "Atrasadas", "Hoje")) { filter ->
+                        FilterChip(selected = selectedFilter == filter, onClick = { selectedFilter = filter },
+                            label = { Text(filter) })
+                    }
+                }
+            }
+            if (filtered.isEmpty()) item { EmptyState("Nenhuma tarefa", "Não há tarefas neste recorte.") }
+            items(filtered, key = { it.id }) { task ->
+                AndroidStyleTaskCard(task, false, onOpen = { openedTask = task }, onToggle = { store.toggleTask(task.id) })
+            }
+        }
+    } else {
+        val completed = reportTasks.count { it.completed }
+        val pending = reportTasks.count { it.aberta }
+        val overdue = reportTasks.count { it.aberta && parseIsoDate(it.dueDate)?.let { due -> daysBetween(due, today) > 0 } == true }
+        val todayCount = reportTasks.count { it.aberta && parseIsoDate(it.dueDate) == today }
+        val withResponsible = reportTasks.count { responsaveisDaTarefa(it).isNotEmpty() }
+        LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Text("${company.name} · visão da equipe", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+            item { Text("Geral", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ReportMetric("Total", reportTasks.size, PopBlue, Modifier.weight(1f)) { openList("Todas") }
+                    ReportMetric("Concluídas", completed, PopGreen, Modifier.weight(1f)) { openList("Concluídas") }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ReportMetric("Pendentes", pending, PopOrange, Modifier.weight(1f)) { openList("Pendentes") }
+                    ReportMetric("Atrasadas", overdue, PopRed, Modifier.weight(1f)) { openList("Atrasadas") }
+                }
+            }
+            item {
+                Surface(onClick = { openList("Hoje") }, color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Para hoje", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            Text("$todayCount tarefas", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Conclusão", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                            Text("${if (reportTasks.isEmpty()) 0 else completed * 100 / reportTasks.size}%",
+                                color = PopGreen, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        }
+                    }
+                }
+            }
+            item { Text("Detalhamento", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = tab == ReportTab.Sectors, onClick = { tab = ReportTab.Sectors },
+                        label = { Text("Setores ${sectorStats.size}") })
+                    FilterChip(selected = tab == ReportTab.Groups, onClick = { tab = ReportTab.Groups },
+                        label = { Text("Grupos ${groupStats.size}") })
+                    FilterChip(selected = tab == ReportTab.People, onClick = { tab = ReportTab.People },
+                        label = { Text("Pessoas ${peopleStats.size}") })
+                }
+            }
+            val targets = when (tab) {
+                ReportTab.Sectors -> sectorStats
+                ReportTab.Groups -> groupStats
+                ReportTab.People -> peopleStats
+            }
+            if (targets.isEmpty()) item { EmptyState("Nenhum cadastro", "Cadastre pessoas, setores ou grupos para detalhar.") }
+            items(targets, key = { it.id }) { target ->
+                Surface(onClick = { openList("Todas", target) }, color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(target.name, fontWeight = FontWeight.Bold)
+                        Text("${target.tasks.size} tarefas · ${target.tasks.count { it.completed }} concluídas · " +
+                            "${target.tasks.count { it.aberta }} pendentes",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                }
+            }
+            item { Text("Responsabilidade", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ReportMetric("Com responsável", withResponsible, PopGreen, Modifier.weight(1f)) {}
+                    ReportMetric("Sem responsável", reportTasks.size - withResponsible, PopOrange, Modifier.weight(1f)) {}
+                }
+            }
+        }
+    }
+    openedTask?.let { task ->
+        TaskDetailsDialog(task, store, onTaskChanged = { openedTask = it }, onDismiss = { openedTask = null })
+    }
+}
+
+@Composable
+private fun ReportMetric(label: String, value: Int, tint: Color, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(20.dp),
+        modifier = modifier.height(116.dp)) {
+        Column(Modifier.fillMaxSize().padding(15.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+            Text(value.toString(), color = tint, fontWeight = FontWeight.ExtraBold, fontSize = 29.sp)
+        }
+    }
+}
+
+private val permissionCatalog = listOf(
+    "Tarefas" to listOf(
+        "tasks.create" to "Cadastrar atividades",
+        "tasks.edit" to "Editar tarefas",
+        "tasks.changeStatus" to "Alterar status",
+        "tasks.complete" to "Concluir tarefas",
+        "tasks.completeAnytime" to "Concluir antes da data (somente administrador)",
+        "tasks.reopen" to "Reabrir tarefas",
+        "tasks.delete" to "Excluir tarefas",
+        "tasks.comment" to "Comentar",
+        "tasks.attach" to "Anexar arquivos",
+        "tasks.checklist" to "Gerenciar checklist",
+        "tasks.move" to "Reorganizar tarefas",
+        "tasks.assign" to "Alterar destino e responsável",
+        "tasks.recurrence" to "Gerenciar recorrência",
+        "tasks.viewAll" to "Ver todas as tarefas",
+    ),
+    "Visualização de páginas" to listOf(
+        "pages.calendar" to "Ver Calendário",
+        "pages.groups" to "Ver Grupos",
+        "pages.departments" to "Ver Setores",
+        "pages.reports" to "Ver Relatórios",
+        "pages.employees" to "Ver Funcionários",
+        "pages.company" to "Ver Empresas",
+    ),
+    "Gestão" to listOf(
+        "manage.departments" to "Criar e editar setores",
+        "manage.groups" to "Criar grupos",
+        "manage.groups.edit" to "Editar grupos",
+        "manage.groups.delete" to "Excluir grupos",
+        "manage.employees" to "Cadastrar funcionários",
+        "manage.employees.edit" to "Editar funcionários",
+        "manage.employees.delete" to "Excluir funcionários",
+        "manage.company" to "Editar empresa",
+        "manage.permissions" to "Gerenciar permissões",
+        "manage.invitations" to "Gerenciar convites",
+    ),
+)
+
+@Composable
+private fun PermissionsScreen(store: PopStore) {
+    val company = store.selectedCompany ?: return
+    var editing by remember { mutableStateOf<CompanyPermissionGroup?>(null) }
+    var editorOpen by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<CompanyPermissionGroup?>(null) }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text("${company.permissionGroups.size} grupos de permissão",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+            if (company.permissionGroups.isEmpty()) item {
+                EmptyState("Nenhum grupo", "Crie um grupo para organizar o acesso da equipe.")
+            }
+            items(company.permissionGroups, key = { it.id }) { group ->
+                val members = company.activeMembers.filter { it.permissionGroupId == group.id }
+                Surface(onClick = { editing = group; editorOpen = true }, color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(group.name, fontWeight = FontWeight.Bold)
+                            Text("${members.size} pessoas · ${group.permissions.size} permissões",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            if (group.description.isNotBlank()) Text(group.description,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, "Editar grupo", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        FloatingActionButton(
+            onClick = { editing = null; editorOpen = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+        ) { Icon(Icons.Rounded.Add, "Novo grupo de permissão") }
+    }
+    if (editorOpen) {
+        PermissionGroupEditor(store, company, editing, onDismiss = { editorOpen = false },
+            onDelete = { group -> editorOpen = false; pendingDelete = group })
+    }
+    pendingDelete?.let { group ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Excluir ${group.name}?") },
+            text = { Text("As pessoas vinculadas a este grupo ficarão sem grupo de permissão.") },
+            confirmButton = { TextButton(onClick = { store.deletePermissionGroup(group.id); pendingDelete = null }) {
+                Text("Excluir", color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun PermissionGroupEditor(
+    store: PopStore,
+    company: CompanyWorkspace,
+    group: CompanyPermissionGroup?,
+    onDismiss: () -> Unit,
+    onDelete: (CompanyPermissionGroup) -> Unit,
+) {
+    var name by remember(group?.id) { mutableStateOf(group?.name.orEmpty()) }
+    var description by remember(group?.id) { mutableStateOf(group?.description.orEmpty()) }
+    var selectedPermissions by remember(group?.id) { mutableStateOf(group?.permissions.orEmpty().toSet()) }
+    var selectedMembers by remember(group?.id) {
+        mutableStateOf(company.activeMembers.filter { it.permissionGroupId == group?.id && group != null }.map { it.id }.toSet())
+    }
+    val isSystem = group?.isSystem == true
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.ArrowBack, "Voltar") }
+                    Text(if (group == null) "Criar grupo de permissão" else "Editar grupo de permissão",
+                        fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                    TextButton(enabled = name.trim().length >= 2, onClick = {
+                        store.savePermissionGroup(group?.id, name, description,
+                            selectedPermissions.toList(), selectedMembers.toList())
+                        onDismiss()
+                    }) { Text("Salvar") }
+                }
+                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { OutlinedTextField(name, { name = it.take(80) }, label = { Text("Nome") }, modifier = Modifier.fillMaxWidth()) }
+                    item { OutlinedTextField(description, { description = it.take(200) },
+                        label = { Text("Descrição") }, modifier = Modifier.fillMaxWidth()) }
+                    if (isSystem) item { Text("Grupo do sistema · permissões fixas",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) }
+                    permissionCatalog.forEach { (category, items) ->
+                        item { Text(category, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 12.dp)) }
+                        items(items) { (key, label) ->
+                            val enabled = !isSystem && key != "tasks.completeAnytime"
+                            Row(Modifier.fillMaxWidth().clickable(enabled = enabled) {
+                                selectedPermissions = if (key in selectedPermissions) selectedPermissions - key else selectedPermissions + key
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = key in selectedPermissions, enabled = enabled,
+                                    onCheckedChange = { checked ->
+                                        selectedPermissions = if (checked) selectedPermissions + key else selectedPermissions - key
+                                    })
+                                Text(label, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    item { Text("Pessoas neste grupo (${selectedMembers.size})", fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(top = 12.dp)) }
+                    items(company.activeMembers, key = { it.id }) { member ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            selectedMembers = if (member.id in selectedMembers) selectedMembers - member.id else selectedMembers + member.id
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = member.id in selectedMembers, onCheckedChange = { checked ->
+                                selectedMembers = if (checked) selectedMembers + member.id else selectedMembers - member.id
+                            })
+                            Column {
+                                Text(member.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(member.email, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (group != null && !isSystem) item {
+                        TextButton(onClick = { onDelete(group) }) {
+                            Text("Excluir grupo", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -4840,6 +5212,7 @@ private fun TeamScreen(store: PopStore) {
     } else {
         emptyList()
     }
+    var conviteSelecionado by remember { mutableStateOf<CompanyMember?>(null) }
     var cancelando by remember { mutableStateOf<CompanyMember?>(null) }
     var editando by remember { mutableStateOf<CompanyMember?>(null) }
     // Quem pode ter setor e funcao trocados: o servidor recusa o dono e a propria conta, e sem a
@@ -4878,14 +5251,42 @@ private fun TeamScreen(store: PopStore) {
                 detail = convite.email,
                 initials = initialsOf(convite.name),
                 badge = "Pendente",
-                onClick = { cancelando = convite },
-                acao = "Cancelar convite de ${convite.name}",
+                onClick = { conviteSelecionado = convite },
+                acao = "Gerenciar convite de ${convite.name}",
             )
         },
         onAdd = if (canAdd) ({ showEditor = true }) else null,
     )
     if (showEditor) MemberEditorDialog(store) { showEditor = false }
     editando?.let { pessoa -> MemberSectorDialog(store, pessoa) { editando = null } }
+    conviteSelecionado?.let { convite ->
+        AlertDialog(
+            onDismissRequest = { conviteSelecionado = null },
+            title = { Text("Convite para ${convite.name}") },
+            text = {
+                Column {
+                    Text(convite.email)
+                    if (editavel(convite)) {
+                        TextButton(onClick = {
+                            editando = convite
+                            conviteSelecionado = null
+                        }) { Text("Editar dados") }
+                    }
+                    TextButton(onClick = {
+                        cancelando = convite
+                        conviteSelecionado = null
+                    }) { Text("Cancelar convite", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.resendInvitation(convite.id)
+                    conviteSelecionado = null
+                }) { Text("Reenviar convite") }
+            },
+            dismissButton = { TextButton(onClick = { conviteSelecionado = null }) { Text("Voltar") } },
+        )
+    }
     cancelando?.let { convite ->
         ConfirmEntityDeleteDialog(
             titulo = "Cancelar o convite de ${convite.name}?",
@@ -6051,6 +6452,7 @@ private fun SectorChips(sectors: List<CompanySector>, selecionado: String?, onSe
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemberEditorDialog(store: PopStore, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
@@ -6058,6 +6460,11 @@ private fun MemberEditorDialog(store: PopStore, onDismiss: () -> Unit) {
     var role by remember { mutableStateOf("Colaborador") }
     var touched by remember { mutableStateOf(false) }
     val sectors = store.selectedCompany?.sectors.orEmpty()
+    val groups = store.selectedCompany?.groups.orEmpty()
+    val permissionGroups = store.selectedCompany?.permissionGroups.orEmpty()
+    var groupIds by remember { mutableStateOf(emptySet<String>()) }
+    var permissionGroupId by remember { mutableStateOf(permissionGroups.firstOrNull { it.name.equals("Colaborador", ignoreCase = true) }?.id.orEmpty()) }
+    var canCreateTasks by remember { mutableStateOf(true) }
     // Comeca no primeiro setor, como o convite fazia sozinho ate o build 20; agora da para trocar.
     var sectorId by remember { mutableStateOf(sectors.firstOrNull()?.id) }
     val nameOk = name.hasAtLeast(2)
@@ -6101,6 +6508,29 @@ private fun MemberEditorDialog(store: PopStore, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (sectors.size > 1) SectorChips(sectors, sectorId) { sectorId = it }
+                if (groups.isNotEmpty()) {
+                    Text("Grupos", fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        groups.forEach { group ->
+                            FilterChip(selected = group.id in groupIds,
+                                onClick = { groupIds = if (group.id in groupIds) groupIds - group.id else groupIds + group.id },
+                                label = { Text(group.name) })
+                        }
+                    }
+                }
+                if (permissionGroups.isNotEmpty()) {
+                    Text("Grupo de permissão", fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        permissionGroups.forEach { group ->
+                            FilterChip(selected = permissionGroupId == group.id,
+                                onClick = { permissionGroupId = group.id }, label = { Text(group.name) })
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pode cadastrar tarefas", modifier = Modifier.weight(1f))
+                    Switch(checked = canCreateTasks, onCheckedChange = { canCreateTasks = it })
+                }
             }
         },
         confirmButton = {
@@ -6108,7 +6538,7 @@ private fun MemberEditorDialog(store: PopStore, onDismiss: () -> Unit) {
                 onClick = {
                     touched = true
                     if (nameOk && emailOk && roleOk) {
-                        store.addMember(name, email, role, sectorId)
+                        store.addMember(name, email, role, sectorId, groupIds.toList(), permissionGroupId, canCreateTasks)
                         onDismiss()
                     }
                 },
@@ -6118,14 +6548,23 @@ private fun MemberEditorDialog(store: PopStore, onDismiss: () -> Unit) {
     )
 }
 
-/** Setor e funcao de uma pessoa ja cadastrada (F7). Grupos e permissoes ficam como estao. */
+/** Setor, grupos e permissoes de uma pessoa ja cadastrada. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemberSectorDialog(store: PopStore, member: CompanyMember, onDismiss: () -> Unit) {
     val sectors = store.selectedCompany?.sectors.orEmpty()
+    val groups = store.selectedCompany?.groups.orEmpty()
+    val permissionGroups = store.selectedCompany?.permissionGroups.orEmpty()
     var sectorId by remember(member.id) { mutableStateOf(member.sectorId) }
     var role by remember(member.id) { mutableStateOf(member.role) }
+    var groupIds by remember(member.id) { mutableStateOf(member.groupIds.orEmpty().toSet()) }
+    var permissionGroupId by remember(member.id) { mutableStateOf(member.permissionGroupId) }
+    var canCreateTasks by remember(member.id) { mutableStateOf(member.canCreateTasks) }
+    var confirmRemove by remember(member.id) { mutableStateOf(false) }
     val roleOk = role.hasAtLeast(2)
-    val mudou = sectorId != member.sectorId || role.trim() != member.role
+    val mudou = sectorId != member.sectorId || role.trim() != member.role ||
+        groupIds != member.groupIds.orEmpty().toSet() || permissionGroupId != member.permissionGroupId ||
+        canCreateTasks != member.canCreateTasks
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(member.name) },
@@ -6145,24 +6584,57 @@ private fun MemberSectorDialog(store: PopStore, member: CompanyMember, onDismiss
                     modifier = Modifier.fillMaxWidth(),
                 )
                 SectorChips(sectors, sectorId) { sectorId = it }
-                Text(
-                    "Grupos e permissões continuam como estão; para mudá-los, use o painel.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
-                )
+                if (groups.isNotEmpty()) {
+                    Text("Grupos", fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        groups.forEach { group ->
+                            FilterChip(selected = group.id in groupIds,
+                                onClick = { groupIds = if (group.id in groupIds) groupIds - group.id else groupIds + group.id },
+                                label = { Text(group.name) })
+                        }
+                    }
+                }
+                if (permissionGroups.isNotEmpty()) {
+                    Text("Grupo de permissão", fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        permissionGroups.forEach { group ->
+                            FilterChip(selected = permissionGroupId == group.id,
+                                onClick = { permissionGroupId = group.id }, label = { Text(group.name) })
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pode cadastrar tarefas", modifier = Modifier.weight(1f))
+                    Switch(checked = canCreateTasks, onCheckedChange = { canCreateTasks = it })
+                }
             }
         },
         confirmButton = {
             Button(
                 enabled = roleOk && mudou && sectorId != null,
                 onClick = {
-                    sectorId?.let { store.updateMember(member, it, role) }
+                    sectorId?.let { store.updateMemberFull(member, it, role, groupIds.toList(), permissionGroupId, canCreateTasks) }
                     onDismiss()
                 },
             ) { Text("Salvar") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { confirmRemove = true }) { Text("Remover", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+            }
+        },
     )
+    if (confirmRemove) {
+        AlertDialog(onDismissRequest = { confirmRemove = false },
+            title = { Text("Remover ${member.name}?") },
+            text = { Text(if (member.pending) "O convite de ${member.name} será cancelado."
+                else "Esta pessoa perderá o acesso à empresa.") },
+            confirmButton = { TextButton(onClick = { store.removeMember(member.id); confirmRemove = false; onDismiss() }) {
+                Text("Remover", color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancelar") } })
+    }
 }
 
 @Composable

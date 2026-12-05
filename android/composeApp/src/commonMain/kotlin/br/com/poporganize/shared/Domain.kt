@@ -74,6 +74,17 @@ data class CompanyMember(
     /** Ver `ApiEmployee.groupIds`: nulo = nao da para trocar o setor sem apagar os grupos. */
     val groupIds: List<String>? = null,
     val isOwner: Boolean = false,
+    val permissionGroupId: String = "",
+    val canCreateTasks: Boolean = true,
+)
+
+@Serializable
+data class CompanyPermissionGroup(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val permissions: List<String> = emptyList(),
+    val isSystem: Boolean = false,
 )
 
 @Serializable
@@ -146,6 +157,7 @@ data class CompanyWorkspace(
     val members: List<CompanyMember> = emptyList(),
     val sectors: List<CompanySector> = emptyList(),
     val groups: List<CompanyGroup> = emptyList(),
+    val permissionGroups: List<CompanyPermissionGroup> = emptyList(),
     val permissions: WorkspacePermissions = WorkspacePermissions(),
 )
 
@@ -394,6 +406,7 @@ data class ApiWorkspace(
     val employees: List<ApiEmployee> = emptyList(),
     val sectors: List<CompanySector> = emptyList(),
     val groups: List<CompanyGroup> = emptyList(),
+    val permissionGroups: List<CompanyPermissionGroup> = emptyList(),
 )
 
 @Serializable
@@ -426,6 +439,8 @@ data class ApiEmployee(
     val groupIds: List<String>? = null,
     /** O dono nao pode ser alterado (o servidor recusa); a tela nem oferece. */
     val isOwner: Boolean = false,
+    val permissionGroupId: String = "",
+    val canCreateTasks: Boolean = true,
 )
 
 @Serializable

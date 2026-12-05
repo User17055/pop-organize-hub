@@ -787,6 +787,7 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
     // Numero do Inicio tocado. Vale ate tocar no X do filtro ou na propria aba Tarefas, que volta a
     // mostrar tudo: quem toca na aba espera a lista inteira, nao a ultima filtragem.
     var filtroTarefas by remember { mutableStateOf<FiltroRapido?>(null) }
+    var selectedListId by remember { mutableStateOf<String?>(null) }
     var showTaskEditor by remember { mutableStateOf(false) }
     val canViewCalendar =
         store.state.workspace != WorkspaceKind.Company || store.permissions.canViewCalendar
@@ -794,6 +795,7 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
     LaunchedEffect(canViewCalendar, tab) {
         if (!canViewCalendar && tab == MainTab.Calendar) tab = MainTab.Dashboard
     }
+    LaunchedEffect(store.state.workspace, store.state.selectedCompanyId) { selectedListId = null }
 
     // store.message carrega o retorno das acoes de servidor (criar empresa, criar setor,
     // convidar pessoa, sincronizar). Ate agora ela so aparecia dentro de Configuracoes, entao
@@ -930,6 +932,8 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                         store,
                         filtro = filtroTarefas,
                         onLimparFiltro = { filtroTarefas = null },
+                        selectedListId = selectedListId,
+                        onSelectList = { selectedListId = it },
                     )
                 }
                 MainTab.Calendar -> Refreshable(store) { CalendarScreen(store) }
@@ -2032,6 +2036,8 @@ private fun TasksScreenAndroidParity(
     store: PopStore,
     filtro: FiltroRapido? = null,
     onLimparFiltro: () -> Unit = {},
+    selectedListId: String? = null,
+    onSelectList: (String?) -> Unit = {},
 ) {
     val tasks = store.visibleTasks
     val company = store.selectedCompany
@@ -2040,6 +2046,10 @@ private fun TasksScreenAndroidParity(
     val today = todayDate()
     var query by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("Todas") }
+    var showOrganizer by remember { mutableStateOf(false) }
+    val selectedList = store.taskOrganization.lists.firstOrNull { it.id == selectedListId }
+    val selectedListTasks = if (selectedList == null) emptyList() else
+        tasks.filter { it.serverId in selectedList.taskIds }
     var showCompleted by remember { mutableStateOf(false) }
     var selectedTask by remember { mutableStateOf<PopTask?>(null) }
     var pendingDeleteTask by remember { mutableStateOf<PopTask?>(null) }
@@ -2066,6 +2076,7 @@ private fun TasksScreenAndroidParity(
         val searchMatches = query.isBlank() || listOf(task.title, task.description, task.assignee)
             .any { it.contains(query.trim(), ignoreCase = true) }
         if (!searchMatches) return@filter false
+        if (selectedList != null) return@filter task.serverId in selectedList.taskIds
         if (filtro != null) return@filter filtro.aceita(task, today)
         val due = parseIsoDate(task.dueDate)
         when (selectedFilter) {
@@ -2116,8 +2127,45 @@ private fun TasksScreenAndroidParity(
         item {
             Column {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.Bottom) {
+                    IconButton(onClick = { showOrganizer = true }) {
+                        Icon(Icons.Rounded.Groups, "Abrir organização")
+                    }
                     Text("Tarefas", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                     Text("${tasks.count { it.aberta }} pendentes", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (selectedList != null) {
+                    val active = selectedListTasks.filter { it.aberta }
+                    Surface(color = PopBlue.copy(alpha = .12f), shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("LISTA", color = PopBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(selectedList.name, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                                }
+                                IconButton(onClick = { onSelectList(null) }) {
+                                    Icon(Icons.Rounded.Close, "Fechar lista")
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    "Todas" to active.size,
+                                    "Atrasadas" to active.count { parseIsoDate(it.dueDate)?.let { due -> daysBetween(due, today) > 0 } == true },
+                                    "Hoje" to active.count { parseIsoDate(it.dueDate) == today },
+                                    "Próximas" to active.count { parseIsoDate(it.dueDate)?.let { due -> daysBetween(today, due) > 0 } == true },
+                                ).forEach { (label, count) ->
+                                    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)) {
+                                        Column(Modifier.padding(horizontal = 8.dp, vertical = 9.dp)) {
+                                            Text(count.toString(), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                            Text(label, fontSize = 9.sp, maxLines = 1,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = query,
@@ -2128,11 +2176,11 @@ private fun TasksScreenAndroidParity(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 )
-                if (filtro != null) {
+                if (selectedList == null && filtro != null) {
                     Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                         FiltroAtivo(filtro.rotulo, matching.size, onLimparFiltro)
                     }
-                } else {
+                } else if (selectedList == null) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2232,6 +2280,12 @@ private fun TasksScreenAndroidParity(
             onDelete = { deleteWithAnimation(task) { store.deleteTask(task.id) } },
             onDeleteSeries = { deleteWithAnimation(task) { store.deleteTaskSeries(task.id) } },
         )
+    }
+    if (showOrganizer) {
+        TaskOrganizerDrawer(store, tasks, onDismiss = { showOrganizer = false }, onOpenList = { list ->
+            onSelectList(list.id)
+            showOrganizer = false
+        })
     }
 }
 
@@ -3822,6 +3876,8 @@ private fun CalendarScreen(store: PopStore) {
     var selectedDate by remember { mutableStateOf(today) }
     var visibleYear by remember { mutableIntStateOf(today.year) }
     var visibleMonth by remember { mutableIntStateOf(today.monthNumber) }
+    val hourlyView = store.calendarHourlyView
+    val hourZoom = store.calendarZoom
     var pastExpanded by remember { mutableStateOf(false) }
     var selectedTask by remember { mutableStateOf<PopTask?>(null) }
     var pendingDeleteTask by remember { mutableStateOf<PopTask?>(null) }
@@ -3969,6 +4025,10 @@ private fun CalendarScreen(store: PopStore) {
 
     fun goToDate(date: LocalDate) {
         selectedDate = date
+        if (hourlyView) {
+            scope.launch { listState.animateScrollToItem(1) }
+            return
+        }
         if (date < today) {
             // O bloco do dia passado entra na recomposicao seguinte, sempre logo abaixo da grade:
             // o indice 1 da lista e o cabecalho dele.
@@ -3984,6 +4044,8 @@ private fun CalendarScreen(store: PopStore) {
         val moved = LocalDate(visibleYear, visibleMonth, 1).plus(DatePeriod(months = step))
         visibleYear = moved.year
         visibleMonth = moved.monthNumber
+        selectedDate = LocalDate(moved.year, moved.monthNumber,
+            minOf(selectedDate.dayOfMonth, daysInMonth(moved.year, moved.monthNumber)))
     }
 
     fun deleteWithAnimation(task: PopTask, action: () -> Unit) {
@@ -4063,9 +4125,36 @@ private fun CalendarScreen(store: PopStore) {
                     onPreviousMonth = { shiftMonth(-1) },
                     onNextMonth = { shiftMonth(1) },
                 )
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false to "Padrão", true to "Agenda de horas").forEach { (hours, label) ->
+                        val color by animateColorAsState(
+                            if (hourlyView == hours) PopBlue.copy(alpha = .14f) else MaterialTheme.colorScheme.surface,
+                            animationSpec = tween(180), label = "calendar-mode",
+                        )
+                        Surface(onClick = { store.setCalendarHourlyView(hours) }, color = color,
+                            shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (hourlyView == hours) PopBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp))
+                        }
+                    }
+                }
             }
         }
 
+        if (hourlyView) {
+            item(key = "agenda-de-horas") {
+                val entries = expandirDia(tasksByDate[selectedDate].orEmpty()).map { row ->
+                    HourlyAppointment(row.task, row.horario, ehProjecao(row.task))
+                }
+                Text(dayHeaderLabel(selectedDate, today), fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(vertical = 8.dp))
+                CalendarHourlyAgenda(selectedDate, entries, hourZoom, onZoom = { store.setCalendarZoom(it) },
+                    onOpen = { selectedTask = it })
+            }
+        } else {
         if (rows.isEmpty()) {
             item(key = "vazio") {
                 // Com filtro ligado, "Nenhum prazo" seria falso: as tarefas existem e estao
@@ -4185,6 +4274,7 @@ private fun CalendarScreen(store: PopStore) {
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
+        }
         }
     }
 
@@ -4768,6 +4858,7 @@ private fun ReportsScreen(store: PopStore) {
     var tab by remember { mutableStateOf(ReportTab.Sectors) }
     var selectedFilter by remember { mutableStateOf<String?>(null) }
     var selectedTargetKey by remember { mutableStateOf<Pair<ReportTab, String>?>(null) }
+    var reportQuery by remember { mutableStateOf("") }
     var openedTask by remember { mutableStateOf<PopTask?>(null) }
     val selectedTarget = selectedTargetKey?.let { (kind, id) ->
         val targets = when (kind) {
@@ -4781,6 +4872,7 @@ private fun ReportsScreen(store: PopStore) {
     fun openList(filter: String, target: ReportTarget? = null) {
         selectedFilter = filter
         selectedTargetKey = target?.let { tab to it.id }
+        reportQuery = ""
     }
 
     if (selectedFilter != null) {
@@ -4793,7 +4885,10 @@ private fun ReportsScreen(store: PopStore) {
                 "Hoje" -> task.aberta && parseIsoDate(task.dueDate) == today
                 else -> true
             }
-        }
+        }.filter { task ->
+            reportQuery.isBlank() || task.title.contains(reportQuery, ignoreCase = true) ||
+                task.description.contains(reportQuery, ignoreCase = true)
+        }.sortedWith(compareBy<PopTask> { it.completed }.thenBy { it.dueDate })
         LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4805,6 +4900,18 @@ private fun ReportsScreen(store: PopStore) {
                         Text("${filtered.size} tarefas", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
+            }
+            item {
+                OutlinedTextField(
+                    reportQuery, { reportQuery = it },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = if (reportQuery.isNotEmpty()) ({
+                        IconButton(onClick = { reportQuery = "" }) { Icon(Icons.Rounded.Close, "Limpar busca") }
+                    }) else null,
+                    placeholder = { Text("Buscar tarefa...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4883,14 +4990,27 @@ private fun ReportsScreen(store: PopStore) {
                         Text("${target.tasks.size} tarefas · ${target.tasks.count { it.completed }} concluídas · " +
                             "${target.tasks.count { it.aberta }} pendentes",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        if (tab == ReportTab.People) {
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                ReportPersonStat("Concluídas", target.tasks.count { it.completed }, PopGreen)
+                                ReportPersonStat("Pendentes", target.tasks.count { it.aberta }, PopOrange)
+                                ReportPersonStat("Atrasadas", target.tasks.count {
+                                    it.aberta && parseIsoDate(it.dueDate)?.let { due -> daysBetween(due, today) > 0 } == true
+                                }, PopRed)
+                                ReportPersonStat("Hoje", target.tasks.count {
+                                    it.aberta && parseIsoDate(it.dueDate) == today
+                                }, PopBlue)
+                            }
+                        }
                     }
                 }
             }
             item { Text("Responsabilidade", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ReportMetric("Com responsável", withResponsible, PopGreen, Modifier.weight(1f)) {}
-                    ReportMetric("Sem responsável", reportTasks.size - withResponsible, PopOrange, Modifier.weight(1f)) {}
+                    ReportMetric("Com responsável", withResponsible, PopGreen, Modifier.weight(1f))
+                    ReportMetric("Sem responsável", reportTasks.size - withResponsible, PopOrange, Modifier.weight(1f))
                 }
             }
         }
@@ -4901,9 +5021,17 @@ private fun ReportsScreen(store: PopStore) {
 }
 
 @Composable
-private fun ReportMetric(label: String, value: Int, tint: Color, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(20.dp),
-        modifier = modifier.height(116.dp)) {
+private fun ReportPersonStat(label: String, value: Int, tint: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value.toString(), color = tint, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun ReportMetric(label: String, value: Int, tint: Color, modifier: Modifier, onClick: (() -> Unit)? = null) {
+    Surface(onClick = onClick ?: {}, enabled = onClick != null, color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp), modifier = modifier.height(116.dp)) {
         Column(Modifier.fillMaxSize().padding(15.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
             Text(value.toString(), color = tint, fontWeight = FontWeight.ExtraBold, fontSize = 29.sp)
@@ -5556,16 +5684,16 @@ private fun SettingsScreen(store: PopStore, platform: PopPlatformServices) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            PopCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (light) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null, tint = PopBlue)
-                    Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
-                        Text("Tema claro", fontWeight = FontWeight.Bold)
-                        Text("No tema branco, a marca usa letras pretas.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    }
-                    Switch(checked = light, onCheckedChange = { store.setTheme(if (it) PopThemeMode.Light else PopThemeMode.Dark) })
-                }
-            }
+            Text("Aparência", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        item {
+            SettingThemeChoice("Tema claro", "Fundo branco e superfícies claras",
+                Icons.Rounded.LightMode, light) { store.setTheme(PopThemeMode.Light) }
+        }
+        item {
+            SettingThemeChoice("Tema escuro", "Visual com fundo escuro",
+                Icons.Rounded.DarkMode, !light) { store.setTheme(PopThemeMode.Dark) }
         }
         item {
             MoreItem(Icons.Rounded.Email, "Falar com o suporte", "contato@poporganize.com.br") {
@@ -5630,6 +5758,24 @@ private fun SettingsScreen(store: PopStore, platform: PopPlatformServices) {
                 ) { Text(if (deleting) "Excluindo..." else "Excluir conta") }
             },
         )
+    }
+}
+
+@Composable
+private fun SettingThemeChoice(title: String, subtitle: String, icon: ImageVector,
+    selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick,
+        color = if (selected) PopBlue.copy(alpha = .14f) else MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = if (selected) PopBlue else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            }
+            if (selected) Icon(Icons.Rounded.Check, "Selecionado", tint = PopBlue)
+        }
     }
 }
 
@@ -6565,7 +6711,7 @@ private fun MemberSectorDialog(store: PopStore, member: CompanyMember, onDismiss
     val mudou = sectorId != member.sectorId || role.trim() != member.role ||
         groupIds != member.groupIds.orEmpty().toSet() || permissionGroupId != member.permissionGroupId ||
         canCreateTasks != member.canCreateTasks
-    AlertDialog(
+    if (!confirmRemove) AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(member.name) },
         text = {

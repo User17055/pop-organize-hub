@@ -15,6 +15,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,6 +55,8 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
     /** A ultima sincronizacao disparada, para o signOut nao revogar o token por baixo dela. */
     private var syncJob: Job? = null
     private val taskSyncMutex = Mutex()
+    private val organizationMutex = Mutex()
+    private var calendarZoomSaveJob: Job? = null
 
     var state by mutableStateOf(
         restore(),
@@ -77,6 +80,110 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
                 it.workspace == WorkspaceKind.Company && it.companyId == state.selectedCompanyId
             }
         }
+
+    private val currentWorkspaceId: String?
+        get() = if (state.workspace == WorkspaceKind.Company) state.selectedCompanyId else state.personalWorkspaceId
+
+    val taskOrganization: TaskOrganization
+        get() = currentWorkspaceId?.let { state.taskOrganizations[it] } ?: TaskOrganization()
+
+    val taskOrganizationLoaded: Boolean
+        get() = currentWorkspaceId?.let { it in state.taskOrganizationBaselines } == true
+
+    private val calendarPreferenceKey: String
+        get() = "${state.currentUser?.id ?: "guest"}:${currentWorkspaceId ?: "personal"}"
+
+    val calendarHourlyView: Boolean
+        get() = state.calendarHourlyByWorkspace[calendarPreferenceKey] ?: false
+
+    val calendarZoom: Float
+        get() = state.calendarZoomByWorkspace[calendarPreferenceKey] ?: 100f
+
+    fun setCalendarHourlyView(value: Boolean) {
+        state = state.copy(calendarHourlyByWorkspace = state.calendarHourlyByWorkspace + (calendarPreferenceKey to value))
+        persist()
+    }
+
+    fun setCalendarZoom(value: Float) {
+        state = state.copy(calendarZoomByWorkspace = state.calendarZoomByWorkspace +
+            (calendarPreferenceKey to value.coerceIn(58f, 180f)))
+        calendarZoomSaveJob?.cancel()
+        calendarZoomSaveJob = scope.launch { delay(400); persist() }
+    }
+
+    fun updateTaskOrganization(next: TaskOrganization) {
+        val token = state.apiToken ?: return
+        val workspaceId = currentWorkspaceId ?: return
+        if (!taskOrganizationLoaded) return
+        state = state.copy(
+            taskOrganizations = state.taskOrganizations + (workspaceId to next),
+            taskOrganizationMutationIds = state.taskOrganizationMutationIds + (workspaceId to newOrganizationMutationId()),
+        )
+        persist()
+        scope.launch { syncTaskOrganization(token, workspaceId) }
+    }
+
+    private suspend fun syncTaskOrganization(token: String, workspaceId: String) {
+        try {
+        organizationMutex.withLock {
+            if (state.apiToken != token) return@withLock
+            val base = state.taskOrganizationBaselines[workspaceId]
+            val local = state.taskOrganizations[workspaceId]
+            if (base != null && local != null && local != base) {
+                val mutationId = state.taskOrganizationMutationIds[workspaceId] ?: newOrganizationMutationId().also { id ->
+                    state = state.copy(taskOrganizationMutationIds = state.taskOrganizationMutationIds + (workspaceId to id))
+                    persist()
+                }
+                val response = platform.apiRequest(
+                    path = "task-lists", method = "PUT",
+                    body = json.encodeToString(TaskOrganizationPayload(local.folders, local.lists, base,
+                        TaskOrganizationSyncRequest(mutationId))),
+                    token = token, workspaceId = workspaceId,
+                )
+                if (state.apiToken != token) return@withLock
+                if (!response.successful) {
+                    message = apiError(response, "Não foi possível sincronizar a organização.")
+                    return@withLock
+                }
+                val remote = runCatching { json.decodeFromString<TaskOrganization>(response.body) }.getOrNull()
+                if (remote == null) {
+                    message = "Resposta inválida ao salvar a organização."
+                    return@withLock
+                }
+                val unchanged = state.taskOrganizations[workspaceId] == local
+                state = state.copy(
+                    taskOrganizations = if (unchanged) state.taskOrganizations + (workspaceId to remote)
+                        else state.taskOrganizations,
+                    taskOrganizationBaselines = state.taskOrganizationBaselines + (workspaceId to remote),
+                    taskOrganizationMutationIds = if (unchanged) state.taskOrganizationMutationIds - workspaceId
+                        else state.taskOrganizationMutationIds,
+                )
+                persist()
+                if (!unchanged) scope.launch { syncTaskOrganization(token, workspaceId) }
+                return@withLock
+            }
+            val response = platform.apiRequest(path = "task-lists", token = token, workspaceId = workspaceId)
+            if (state.apiToken != token) return@withLock
+            if (!response.successful) {
+                message = apiError(response, "Não foi possível carregar a organização.")
+                return@withLock
+            }
+            val remote = runCatching { json.decodeFromString<TaskOrganization>(response.body) }.getOrNull()
+                ?: return@withLock
+            if (state.taskOrganizations[workspaceId] == local) {
+                state = state.copy(
+                    taskOrganizations = state.taskOrganizations + (workspaceId to remote),
+                    taskOrganizationBaselines = state.taskOrganizationBaselines + (workspaceId to remote),
+                )
+                persist()
+            }
+        }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            if (state.apiToken == token) message = "Sem conexão. A organização continua salva no aparelho."
+        }
+    }
 
     /**
      * Quem pode mexer em checklist. **Quem decide e o servidor**, em `permissions.isAdmin`.
@@ -136,11 +243,17 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
 
     fun signIn(user: UserProfile, token: String) {
         update(sync = false) {
-            val cached = if (currentUser?.id == user.id) OfflineTaskChanges(tasks, taskSyncBaselines, pendingTaskDeletionsByWorkspace, syncRecoveryTasks) else offlineAccounts[user.id]
+            val cached = if (currentUser?.id == user.id) OfflineTaskChanges(
+                tasks, taskSyncBaselines, pendingTaskDeletionsByWorkspace, syncRecoveryTasks,
+                taskOrganizations, taskOrganizationBaselines, taskOrganizationMutationIds,
+            ) else offlineAccounts[user.id]
             copy(currentUser = user, guestMode = false, apiToken = token,
                 tasks = cached?.tasks ?: if (guestMode && currentUser == null) tasks else emptyList(), taskSyncBaselines = cached?.baselines.orEmpty(), lastRemoteTasks = emptyMap(),
                 pendingTaskDeletionsByWorkspace = cached?.deletions.orEmpty(),
-                syncRecoveryTasks = cached?.recovery.orEmpty(), pendingDeletedServerIds = emptyList())
+                syncRecoveryTasks = cached?.recovery.orEmpty(), pendingDeletedServerIds = emptyList(),
+                taskOrganizations = cached?.organizations.orEmpty(),
+                taskOrganizationBaselines = cached?.organizationBaselines.orEmpty(),
+                taskOrganizationMutationIds = cached?.organizationMutationIds.orEmpty())
         }
         scope.launch { refreshFromServer() }
     }
@@ -176,7 +289,9 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         update {
             copy(
                 offlineAccounts = currentUser?.id?.let { id -> offlineAccounts + (id to OfflineTaskChanges(
-                    tasks, taskSyncBaselines, pendingTaskDeletionsByWorkspace, syncRecoveryTasks)) } ?: offlineAccounts,
+                    tasks, taskSyncBaselines, pendingTaskDeletionsByWorkspace, syncRecoveryTasks,
+                    taskOrganizations, taskOrganizationBaselines, taskOrganizationMutationIds,
+                )) } ?: offlineAccounts,
                 taskSyncBaselines = emptyMap(), lastRemoteTasks = emptyMap(), pendingTaskDeletionsByWorkspace = emptyMap(), syncRecoveryTasks = emptyList(),
                 currentUser = null,
                 guestMode = false,
@@ -187,6 +302,9 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
                 companies = emptyList(),
                 tasks = emptyList(),
                 pendingDeletedServerIds = emptyList(),
+                taskOrganizations = emptyMap(),
+                taskOrganizationBaselines = emptyMap(),
+                taskOrganizationMutationIds = emptyMap(),
             )
         }
     }
@@ -891,6 +1009,7 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         val companyId = state.selectedCompanyId.takeIf { kind == WorkspaceKind.Company }
         val workspaceId = (if (kind == WorkspaceKind.Company) companyId else state.personalWorkspaceId) ?: return
         syncTasks(token, kind, companyId, workspaceId)
+        syncTaskOrganization(token, workspaceId)
     }
 
     private suspend fun syncTasks(token: String, kind: WorkspaceKind, companyId: String?, workspaceId: String) = taskSyncMutex.withLock {
@@ -1418,3 +1537,9 @@ internal fun greetingForCurrentTime(): String = when (
 }
 
 internal fun newId(prefix: String): String = "$prefix-${Clock.System.now().toEpochMilliseconds()}-${Random.nextInt(1000, 9999)}"
+
+private fun newOrganizationMutationId(): String {
+    val digits = "0123456789abcdef"
+    fun randomHex(count: Int) = buildString { repeat(count) { append(digits[Random.nextInt(16)]) } }
+    return "${randomHex(8)}-${randomHex(4)}-4${randomHex(3)}-${digits[8 + Random.nextInt(4)]}${randomHex(3)}-${randomHex(12)}"
+}

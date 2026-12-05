@@ -169,7 +169,7 @@ data class CompanyWorkspace(
  * servidor nao resolveria o nome numa gravacao.
  *
  * O `members` cru fica acessivel de proposito: a tela Equipe mostra os convites pendentes numa
- * secao propria, so para quem pode cancela-los (`canManageEmployees`), e e de la que se cancela.
+ * secao propria, so para quem pode gerencia-los (`canManageEmployees`).
  */
 val CompanyWorkspace.activeMembers: List<CompanyMember>
     get() = members.filter { !it.pending }
@@ -270,6 +270,43 @@ val PopTask.aberta: Boolean
     get() = !completed && !canceled
 
 @Serializable
+data class TaskFolder(
+    val id: String,
+    val name: String,
+    val parentId: String? = null,
+    val position: Int = 0,
+)
+
+@Serializable
+data class TaskList(
+    val id: String,
+    val name: String,
+    val folderId: String? = null,
+    val taskIds: List<String> = emptyList(),
+    val position: Int = 0,
+)
+
+@Serializable
+data class TaskOrganization(
+    val folders: List<TaskFolder> = emptyList(),
+    val lists: List<TaskList> = emptyList(),
+)
+
+@Serializable
+data class TaskOrganizationPayload(
+    val folders: List<TaskFolder>,
+    val lists: List<TaskList>,
+    val baseOrganization: TaskOrganization,
+    val syncRequest: TaskOrganizationSyncRequest,
+)
+
+@Serializable
+data class TaskOrganizationSyncRequest(
+    val mutationId: String,
+    val policy: String = "arrival",
+)
+
+@Serializable
 data class PopState(
     val onboardingComplete: Boolean = false,
     val currentUser: UserProfile? = null,
@@ -288,6 +325,11 @@ data class PopState(
     val lastRemoteTasks: Map<String, List<ApiTask>> = emptyMap(),
     val syncRecoveryTasks: List<PopTask> = emptyList(),
     val offlineAccounts: Map<String, OfflineTaskChanges> = emptyMap(),
+    val taskOrganizations: Map<String, TaskOrganization> = emptyMap(),
+    val taskOrganizationBaselines: Map<String, TaskOrganization> = emptyMap(),
+    val taskOrganizationMutationIds: Map<String, String> = emptyMap(),
+    val calendarHourlyByWorkspace: Map<String, Boolean> = emptyMap(),
+    val calendarZoomByWorkspace: Map<String, Float> = emptyMap(),
 )
 
 @Serializable
@@ -296,6 +338,9 @@ data class OfflineTaskChanges(
     val baselines: Map<String, List<ApiTask>> = emptyMap(),
     val deletions: Map<String, List<String>> = emptyMap(),
     val recovery: List<PopTask> = emptyList(),
+    val organizations: Map<String, TaskOrganization> = emptyMap(),
+    val organizationBaselines: Map<String, TaskOrganization> = emptyMap(),
+    val organizationMutationIds: Map<String, String> = emptyMap(),
 )
 
 sealed interface AuthResult {

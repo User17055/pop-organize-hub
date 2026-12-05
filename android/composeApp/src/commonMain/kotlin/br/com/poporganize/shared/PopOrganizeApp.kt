@@ -1014,6 +1014,11 @@ private fun Refreshable(store: PopStore, content: @Composable () -> Unit) {
 
 @Composable
 private fun WorkspaceHeader(store: PopStore, onAccount: () -> Unit) {
+    val photoUrl = store.state.currentUser?.avatarUrl.orEmpty()
+    val profileImage by produceState<ImageBitmap?>(null, photoUrl) {
+        value = if (photoUrl.isBlank()) null else
+            runCatching { store.loadProfileImage(photoUrl)?.decodeToImageBitmap() }.getOrNull()
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showCompanyEditor by remember { mutableStateOf(false) }
 
@@ -1101,7 +1106,9 @@ private fun WorkspaceHeader(store: PopStore, onAccount: () -> Unit) {
                     .clickable(onClick = onAccount),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Person, "Conta", tint = MaterialTheme.colorScheme.onSurface)
+                if (profileImage != null) Image(profileImage!!, "Conta", Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop)
+                else Icon(Icons.Rounded.Person, "Conta", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
     }

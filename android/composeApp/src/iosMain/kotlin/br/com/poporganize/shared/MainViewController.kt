@@ -3,6 +3,9 @@
 package br.com.poporganize.shared
 
 import androidx.compose.ui.window.ComposeUIViewController
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.useContents
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,11 +33,18 @@ import platform.AuthenticationServices.ASPresentationAnchor
 // dataTaskWithRequest:completionHandler: sao todos de categoria; importar Foundation inteiro
 // evita ter que acertar cada nome um a um.
 import platform.Foundation.*
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSizeMake
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
+import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
+import platform.UIKit.UIGraphicsBeginImageContextWithOptions
+import platform.UIKit.UIGraphicsEndImageContext
+import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
@@ -47,7 +57,9 @@ import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
 import platform.UniformTypeIdentifiers.UTTypeItem
+import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.darwin.NSObject
+import platform.posix.memcpy
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -100,14 +112,15 @@ private object IosPlatformServices : PopPlatformServices {
         NSUserDefaults.standardUserDefaults.setObject(value, forKey = STATE_KEY)
     }
 
-    override suspend fun pickAttachment(): PickedAttachment? {
-        val url = suspendCancellableCoroutine<NSURL?> { continuation ->
+    private suspend fun pickDocumentUrl(imageOnly: Boolean): NSURL? =
+        suspendCancellableCoroutine { continuation ->
             val delegate = DocumentPickerDelegate { selected ->
                 documentDelegate = null
                 if (continuation.isActive) continuation.resume(selected)
             }
             documentDelegate = delegate
-            val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeItem))
+            val picker = UIDocumentPickerViewController(
+                forOpeningContentTypes = listOf(if (imageOnly) UTTypeImage else UTTypeItem))
             picker.delegate = delegate
             picker.allowsMultipleSelection = false
             val presenter = keyWindow()?.rootViewController
@@ -117,7 +130,10 @@ private object IosPlatformServices : PopPlatformServices {
             } else {
                 presenter.presentViewController(picker, animated = true, completion = null)
             }
-        } ?: return null
+        }
+
+    override suspend fun pickAttachment(): PickedAttachment? {
+        val url = pickDocumentUrl(imageOnly = false) ?: return null
         return withContext(Dispatchers.Default) {
             val access = url.startAccessingSecurityScopedResource()
             try {
@@ -139,6 +155,47 @@ private object IosPlatformServices : PopPlatformServices {
             } finally {
                 if (access) url.stopAccessingSecurityScopedResource()
             }
+        }
+    }
+
+    override suspend fun pickProfilePhoto(): String? {
+        val url = pickDocumentUrl(imageOnly = true) ?: return null
+        val data = withContext(Dispatchers.Default) {
+            val access = url.startAccessingSecurityScopedResource()
+            try { NSData.dataWithContentsOfURL(url) }
+            finally { if (access) url.stopAccessingSecurityScopedResource() }
+        } ?: throw IllegalArgumentException("Não foi possível ler a foto selecionada.")
+        return withContext(Dispatchers.Main) {
+            val image = UIImage.imageWithData(data)
+                ?: throw IllegalArgumentException("Selecione uma imagem válida.")
+            val (width, height) = image.size.useContents { width to height }
+            val scale = minOf(1.0, 512.0 / maxOf(width, height))
+            val jpegImage = if (scale < 1.0) {
+                val targetWidth = width * scale
+                val targetHeight = height * scale
+                UIGraphicsBeginImageContextWithOptions(CGSizeMake(targetWidth, targetHeight), false, 1.0)
+                try {
+                    image.drawInRect(CGRectMake(0.0, 0.0, targetWidth, targetHeight))
+                    UIGraphicsGetImageFromCurrentImageContext() ?: image
+                } finally { UIGraphicsEndImageContext() }
+            } else image
+            val jpeg = UIImageJPEGRepresentation(jpegImage, 0.82)
+                ?: throw IllegalArgumentException("Não foi possível preparar a foto.")
+            val encoded = "data:image/jpeg;base64," + jpeg.base64EncodedStringWithOptions(0uL)
+            if (encoded.length > 200_000) throw IllegalArgumentException("A foto é muito grande.")
+            encoded
+        }
+    }
+
+    override suspend fun loadProfileImage(photoUrl: String): ByteArray? = withContext(Dispatchers.Default) {
+        val data = if (photoUrl.startsWith("data:") && photoUrl.contains(",")) {
+            NSData.create(base64EncodedString = photoUrl.substringAfter(','), options = 0uL)
+        } else {
+            NSURL.URLWithString(photoUrl)?.let { NSData.dataWithContentsOfURL(it) }
+        } ?: return@withContext null
+        if (data.length > 5uL * 1024uL * 1024uL) return@withContext null
+        ByteArray(data.length.toInt()).apply {
+            if (isNotEmpty()) usePinned { memcpy(it.addressOf(0), data.bytes, data.length) }
         }
     }
 

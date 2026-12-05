@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Search
@@ -135,6 +136,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,6 +150,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -178,6 +181,7 @@ import kotlinx.datetime.plus
 import kotlin.math.cos
 import kotlin.math.sin
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import br.com.poporganize.shared.resources.Res
 import br.com.poporganize.shared.resources.email_code_message
 import br.com.poporganize.shared.resources.onboarding_organize
@@ -5681,6 +5685,14 @@ private fun EntityCard(row: EntityRow) {
 @Composable
 private fun SettingsScreen(store: PopStore, platform: PopPlatformServices) {
     val light = store.state.theme == PopThemeMode.Light
+    val currentUser = store.state.currentUser
+    val photoUrl = currentUser?.avatarUrl.orEmpty()
+    val profileImage by produceState<ImageBitmap?>(null, photoUrl) {
+        value = if (photoUrl.isBlank()) null else
+            runCatching { platform.loadProfileImage(photoUrl)?.decodeToImageBitmap() }.getOrNull()
+    }
+    var uploadingPhoto by remember { mutableStateOf(false) }
+    var photoMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var deletionError by remember { mutableStateOf<String?>(null) }
@@ -5694,6 +5706,53 @@ private fun SettingsScreen(store: PopStore, platform: PopPlatformServices) {
         contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (currentUser != null) item {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(PopBlue.copy(alpha = .15f))
+                        .clickable(enabled = !uploadingPhoto) {
+                            uploadingPhoto = true
+                            photoMessage = null
+                            scope.launch {
+                                try {
+                                    val dataUrl = platform.pickProfilePhoto()
+                                    if (dataUrl != null) {
+                                        photoMessage = store.updateProfilePhoto(dataUrl) ?: "Foto atualizada."
+                                    }
+                                } catch (error: Exception) {
+                                    photoMessage = error.message ?: "Não foi possível atualizar a foto."
+                                } finally { uploadingPhoto = false }
+                            }
+                        }, contentAlignment = Alignment.Center) {
+                        if (profileImage != null) {
+                            Image(profileImage!!, "Foto de perfil", Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop)
+                        } else {
+                            Text(currentUser.name.take(1).uppercase().ifBlank { "P" },
+                                color = PopBlue, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                        }
+                        Box(Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape)
+                            .background(PopBlue), contentAlignment = Alignment.Center) {
+                            if (uploadingPhoto) CircularProgressIndicator(Modifier.size(13.dp),
+                                strokeWidth = 2.dp, color = Color.White)
+                            else Icon(Icons.Rounded.PhotoCamera, "Alterar foto", Modifier.size(14.dp),
+                                tint = Color.White)
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(currentUser.name.ifBlank { "Conta conectada" }, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(currentUser.email, fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Toque na foto para alterar", fontSize = 11.sp, color = PopBlue)
+                    }
+                }
+            }
+            photoMessage?.let { Text(it, fontSize = 12.sp,
+                color = if (it == "Foto atualizada.") PopBlue else MaterialTheme.colorScheme.error) }
+        }
         item {
             Text("Aparência", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp, fontWeight = FontWeight.Bold)

@@ -381,6 +381,8 @@ interface PopPlatformServices {
 
     suspend fun pickAttachment(): PickedAttachment? = null
     fun openAttachment(name: String, encodedData: String, mimeType: String): Boolean = false
+    suspend fun pickProfilePhoto(): String? = null
+    suspend fun loadProfileImage(photoUrl: String): ByteArray? = null
 
     fun applyTheme(light: Boolean)
     fun playActionSound()
@@ -409,6 +411,9 @@ data class ApiSession(
     val token: String,
     val user: ApiUser,
 )
+
+@Serializable
+data class ApiAccountResponse(val user: ApiUser)
 
 @Serializable
 data class ApiError(val error: String = "Não foi possível concluir a operação.")

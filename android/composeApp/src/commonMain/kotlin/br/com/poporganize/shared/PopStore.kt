@@ -870,6 +870,20 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
         AuthResult.Cancelled -> "Login cancelado"
     }
 
+    suspend fun updateProfilePhoto(dataUrl: String): String? {
+        val token = state.apiToken ?: return "Entre na conta para alterar a foto."
+        val response = platform.apiRequest(path = "account", method = "PUT",
+            body = "{\"avatar\":${json.encodeToString(dataUrl)}}", token = token)
+        if (!response.successful) {
+            return runCatching { json.decodeFromString<ApiError>(response.body).error }.getOrNull()
+                ?: "Não foi possível atualizar a foto."
+        }
+        val user = runCatching { json.decodeFromString<ApiAccountResponse>(response.body).user }.getOrNull()
+            ?: return "O servidor retornou uma conta inválida."
+        update(sync = false) { copy(currentUser = currentUser?.copy(avatarUrl = user.photoUrl)) }
+        return null
+    }
+
     suspend fun deleteAccount(): String? {
         val token = state.apiToken ?: return "Entre na conta antes de solicitar a exclusão."
         val response = platform.apiRequest(path = "account", method = "DELETE", token = token)

@@ -56,6 +56,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -82,6 +83,7 @@ import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -122,6 +124,8 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberDatePickerState
@@ -792,6 +796,7 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
     // mostrar tudo: quem toca na aba espera a lista inteira, nao a ultima filtragem.
     var filtroTarefas by remember { mutableStateOf<FiltroRapido?>(null) }
     var selectedListId by remember { mutableStateOf<String?>(null) }
+    var showOrganizer by remember { mutableStateOf(false) }
     var showTaskEditor by remember { mutableStateOf(false) }
     val canViewCalendar =
         store.state.workspace != WorkspaceKind.Company || store.permissions.canViewCalendar
@@ -830,7 +835,9 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             ),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = { WorkspaceHeader(store, onAccount = { morePage = MorePage.Menu; showMoreSheet = true }) },
+        topBar = { WorkspaceHeader(store,
+            onAccount = { morePage = MorePage.Menu; showMoreSheet = true },
+            onOrganizer = { showOrganizer = true }) },
         bottomBar = {
             val insetsInferior = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
             Box(
@@ -912,7 +919,11 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
         },
         floatingActionButton = {
             if (tab == MainTab.Tasks && store.permissions.canCreateTasks) {
-                FloatingActionButton(onClick = { showTaskEditor = true }) { Icon(Icons.Rounded.Add, "Nova tarefa") }
+                FloatingActionButton(onClick = { showTaskEditor = true },
+                    containerColor = PopBlue, contentColor = Color.White, shape = CircleShape,
+                    modifier = Modifier.padding(20.dp)) {
+                    Icon(Icons.Rounded.Add, "Nova tarefa")
+                }
             }
         },
     ) { padding ->
@@ -991,6 +1002,15 @@ private fun MainScreen(store: PopStore, platform: PopPlatformServices) {
         }
     }
 
+    if (showOrganizer) {
+        TaskOrganizerDrawer(store, store.visibleTasks, onDismiss = { showOrganizer = false },
+            onOpenList = { list ->
+                selectedListId = list.id
+                tab = MainTab.Tasks
+                showOrganizer = false
+            })
+    }
+
     if (showTaskEditor) TaskEditorDialog(store = store, onDismiss = { showTaskEditor = false })
 }
 
@@ -1013,7 +1033,7 @@ private fun Refreshable(store: PopStore, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun WorkspaceHeader(store: PopStore, onAccount: () -> Unit) {
+private fun WorkspaceHeader(store: PopStore, onAccount: () -> Unit, onOrganizer: () -> Unit) {
     val photoUrl = store.state.currentUser?.avatarUrl.orEmpty()
     val profileImage by produceState<ImageBitmap?>(null, photoUrl) {
         value = if (photoUrl.isBlank()) null else
@@ -1034,6 +1054,9 @@ private fun WorkspaceHeader(store: PopStore, onAccount: () -> Unit) {
             modifier = Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
+            IconButton(onClick = onOrganizer, modifier = Modifier.align(Alignment.CenterStart).size(40.dp)) {
+                Icon(Icons.Rounded.Menu, "Abrir organização", modifier = Modifier.size(24.dp))
+            }
             Box(Modifier.width(220.dp), contentAlignment = Alignment.Center) {
                 Row(
                     modifier = Modifier.clickable(enabled = canSwitch) { showMenu = true },
@@ -2043,6 +2066,20 @@ private fun TasksScreen(
 
 /** Lista de tarefas com a mesma busca, filtros e secao de concluidas da tela Android. */
 @Composable
+private fun TaskFilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val textColor by animateColorAsState(
+        if (selected) PopBlue else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(200), label = "task-filter-color")
+    Box(Modifier.clickable(
+        interactionSource = remember { MutableInteractionSource() }, indication = null,
+        onClick = onClick).padding(horizontal = 7.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = textColor, fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun TasksScreenAndroidParity(
     store: PopStore,
     filtro: FiltroRapido? = null,
@@ -2057,7 +2094,6 @@ private fun TasksScreenAndroidParity(
     val today = todayDate()
     var query by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("Todas") }
-    var showOrganizer by remember { mutableStateOf(false) }
     val selectedList = store.taskOrganization.lists.firstOrNull { it.id == selectedListId }
     val selectedListTasks = if (selectedList == null) emptyList() else
         tasks.filter { it.serverId in selectedList.taskIds }
@@ -2137,13 +2173,6 @@ private fun TasksScreenAndroidParity(
     ) {
         item {
             Column {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.Bottom) {
-                    IconButton(onClick = { showOrganizer = true }) {
-                        Icon(Icons.Rounded.Groups, "Abrir organização")
-                    }
-                    Text("Tarefas", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                    Text("${tasks.count { it.aberta }} pendentes", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 if (selectedList != null) {
                     val active = selectedListTasks.filter { it.aberta }
                     Surface(color = PopBlue.copy(alpha = .12f), shape = RoundedCornerShape(22.dp),
@@ -2178,13 +2207,19 @@ private fun TasksScreenAndroidParity(
                         }
                     }
                 }
-                OutlinedTextField(
+                TextField(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("Buscar tarefa...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null, tint = PopBlue) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 )
                 if (selectedList == null && filtro != null) {
@@ -2197,11 +2232,7 @@ private fun TasksScreenAndroidParity(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filters, key = { it }) { filter ->
-                            FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = { selectedFilter = filter },
-                                label = { Text(filter) },
-                            )
+                            TaskFilterTab(filter, selectedFilter == filter) { selectedFilter = filter }
                         }
                     }
                 }
@@ -2291,12 +2322,6 @@ private fun TasksScreenAndroidParity(
             onDelete = { deleteWithAnimation(task) { store.deleteTask(task.id) } },
             onDeleteSeries = { deleteWithAnimation(task) { store.deleteTaskSeries(task.id) } },
         )
-    }
-    if (showOrganizer) {
-        TaskOrganizerDrawer(store, tasks, onDismiss = { showOrganizer = false }, onOpenList = { list ->
-            onSelectList(list.id)
-            showOrganizer = false
-        })
     }
 }
 
@@ -3984,7 +4009,8 @@ private fun CalendarScreen(store: PopStore) {
         tasksByDate.filterKeys { it >= today }.toList().sortedBy { it.first }
     }
 
-    val rows = remember(past, overdueCount, upcoming, pastExpanded, today, agora, selectedDate, tasksByDate) {
+    val selectedDayTasks = tasksByDate[selectedDate].orEmpty()
+    val rows = remember(selectedDate, selectedDayTasks, today, agora) {
         buildList<CalendarRow> {
             fun addDia(date: LocalDate, dayTasks: List<PopTask>) {
                 add(CalendarRow.DayHeader(date))
@@ -3994,7 +4020,7 @@ private fun CalendarScreen(store: PopStore) {
                 // Os dois rotulos so aparecem quando existem os dois grupos: num dia em que tudo
                 // tem horario, "Agenda do dia" sozinho nao separa coisa nenhuma.
                 val separar = comHora.isNotEmpty() && semHora.isNotEmpty()
-                if (separar) add(CalendarRow.Section(date, "Agenda do dia"))
+                if (comHora.isNotEmpty()) add(CalendarRow.Section(date, "Agenda do dia"))
                 // A regua do agora entra so HOJE, e so onde ha horario para dividir: num dia
                 // futuro ela nao significa nada, e num dia sem hora marcada nao ha regua nenhuma.
                 var faltaOAgora = date == today && comHora.isNotEmpty()
@@ -4003,10 +4029,7 @@ private fun CalendarScreen(store: PopStore) {
                 val jaVista = mutableSetOf<String>()
                 comHora.forEach { item ->
                     val hora = item.horario ?: ""
-                    if (faltaOAgora && hora >= agora) {
-                        add(CalendarRow.Now(agora))
-                        faltaOAgora = false
-                    }
+                    if (faltaOAgora && hora >= agora) faltaOAgora = false
                     // Ocorrencia projetada nao tem linha no servidor: concluir ou excluir nao teria
                     // onde pegar, e o `toggleTask` sairia calado sem fazer nada. Mesma regra da
                     // linha repetida -- melhor nao oferecer a acao do que oferece-la mentindo.
@@ -4014,8 +4037,8 @@ private fun CalendarScreen(store: PopStore) {
                     add(CalendarRow.Entry(item.task, item.horario, comAcoes))
                 }
                 // Tudo de hoje ja passou: a regua vai para o fim, em vez de nao aparecer.
-                if (faltaOAgora) add(CalendarRow.Now(agora))
-                if (separar) add(CalendarRow.Section(date, "Sem horário definido"))
+                if (semHora.isNotEmpty()) add(CalendarRow.Section(date,
+                    if (separar) "Sem horário definido" else "Tarefas do dia"))
                 // String VAZIA, e nao `null`: vazia diz "nesta agenda, sem hora marcada" -- mantem a
                 // calha (com um travessao) e portanto o alinhamento com as linhas de cima, e continua
                 // suprimindo o rotulo de data, que aqui repetiria o cabecalho do dia. `null` e
@@ -4028,38 +4051,12 @@ private fun CalendarScreen(store: PopStore) {
             // abria "Atrasadas", que mistura todos os dias e esconde o que ja foi feito, e nao
             // dava para ver o que ficou por fazer naquele dia. As chaves nao colidem com as de
             // "Atrasadas": la a linha vai com horario `null` ("sem-hora"), aqui com "" ou a hora.
-            if (selectedDate < today) {
-                val doDia = tasksByDate[selectedDate].orEmpty()
-                if (doDia.isEmpty()) {
-                    add(CalendarRow.DayHeader(selectedDate))
-                    add(CalendarRow.Section(selectedDate, "Nenhuma tarefa neste dia"))
-                } else {
-                    addDia(selectedDate, doDia)
-                }
-            }
-            if (past.isNotEmpty()) {
-                add(CalendarRow.PastHeader(overdueCount = overdueCount, total = past.size))
-                if (pastExpanded) past.forEach { add(CalendarRow.Entry(it)) }
-            }
-            upcoming.forEach { (date, dayTasks) -> addDia(date, dayTasks) }
+            addDia(selectedDate, selectedDayTasks)
         }
     }
 
     fun goToDate(date: LocalDate) {
         selectedDate = date
-        if (hourlyView) {
-            scope.launch { listState.animateScrollToItem(1) }
-            return
-        }
-        if (date < today) {
-            // O bloco do dia passado entra na recomposicao seguinte, sempre logo abaixo da grade:
-            // o indice 1 da lista e o cabecalho dele.
-            scope.launch { listState.animateScrollToItem(1) }
-            return
-        }
-        val index = rows.indexOfFirst { it is CalendarRow.DayHeader && it.date == date }
-        // O +1 pula o cabecalho, que ocupa o indice 0 da lista.
-        if (index >= 0) scope.launch { listState.animateScrollToItem(index + 1) }
     }
 
     fun shiftMonth(step: Int) {
@@ -4088,53 +4085,24 @@ private fun CalendarScreen(store: PopStore) {
     ) {
         item(key = "cabecalho") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Mesmo tratamento da tela de Tarefas: titulo e contagem na mesma linha. Em duas
-                // linhas a contagem empurrava a grade do mes para baixo, e a grade e o conteudo
-                // pelo qual a pessoa abriu a tela.
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        "Calendário",
-                        fontSize = 27.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        // Conta so o que EXISTE, nunca a projecao. Medido na previa: com as
-                        // ocorrencias projetadas entrando na conta, cinco tarefas viraram "34 em
-                        // aberto", e numa empresa com meia duzia de series diarias passaria de
-                        // noventa. O numero descreveria o calendario, nao o trabalho -- e leria
-                        // como uma empresa afogada.
-                        "${dated.count { it.second.aberta && !ehProjecao(it.second) }} em aberto",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f).padding(bottom = 4.dp),
-                    )
-                    // Sem este botao, voltar de uma navegacao de varios meses so seria possivel
-                    // mes a mes, no toque.
-                    if (company != null) {
-                        CalendarAdvancedFilterBar(
-                            company = company,
-                            setorFiltro = setorFiltro,
-                            onSetor = { setorFiltro = it },
-                            grupoFiltro = grupoFiltro,
-                            onGrupo = { grupoFiltro = it },
-                            pessoaFiltro = pessoaFiltro,
-                            onPessoa = { pessoaFiltro = it },
-                            soPendentes = soPendentes,
-                            onSoPendentes = { soPendentes = it },
-                            soEmpresa = soEmpresa,
-                            onSoEmpresa = { soEmpresa = it },
-                        )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { shiftMonth(-1) }) {
+                        Icon(Icons.Rounded.ChevronLeft, "Mês anterior")
                     }
-                    TextButton(
-                        onClick = {
-                            visibleYear = today.year
-                            visibleMonth = today.monthNumber
-                            goToDate(today)
-                        },
-                    ) { Text("Hoje") }
+                    Text(monthTitle(visibleYear, visibleMonth), fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { shiftMonth(1) }) {
+                        Icon(Icons.Rounded.ChevronRight, "Próximo mês")
+                    }
                 }
+                if (company != null) CalendarAdvancedFilterBar(
+                    company = company,
+                    setorFiltro = setorFiltro, onSetor = { setorFiltro = it },
+                    grupoFiltro = grupoFiltro, onGrupo = { grupoFiltro = it },
+                    pessoaFiltro = pessoaFiltro, onPessoa = { pessoaFiltro = it },
+                    soPendentes = soPendentes, onSoPendentes = { soPendentes = it },
+                    soEmpresa = soEmpresa, onSoEmpresa = { soEmpresa = it },
+                )
                 CalendarMonthGrid(
                     year = visibleYear,
                     month = visibleMonth,
@@ -4144,8 +4112,6 @@ private fun CalendarScreen(store: PopStore) {
                     // Lambda, e nao ::goToDate: referencia a funcao local nao e garantida em
                     // Kotlin, e aqui so se descobre no CI.
                     onSelect = { goToDate(it) },
-                    onPreviousMonth = { shiftMonth(-1) },
-                    onNextMonth = { shiftMonth(1) },
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4156,10 +4122,15 @@ private fun CalendarScreen(store: PopStore) {
                         )
                         Surface(onClick = { store.setCalendarHourlyView(hours) }, color = color,
                             shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                color = if (hourlyView == hours) PopBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp))
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center) {
+                                val tint = if (hourlyView == hours) PopBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(if (hours) Icons.Rounded.AccessTime else Icons.Rounded.CalendarMonth,
+                                    null, tint = tint, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = tint)
+                            }
                         }
                     }
                 }
@@ -4171,8 +4142,7 @@ private fun CalendarScreen(store: PopStore) {
                 val entries = expandirDia(tasksByDate[selectedDate].orEmpty()).map { row ->
                     HourlyAppointment(row.task, row.horario, ehProjecao(row.task))
                 }
-                Text(dayHeaderLabel(selectedDate, today), fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(vertical = 8.dp))
+                CalendarSelectedDayTitle(selectedDate, today, selectedDayTasks.size)
                 CalendarHourlyAgenda(selectedDate, entries, hourZoom, onZoom = { store.setCalendarZoom(it) },
                     onOpen = { selectedTask = it })
             }
@@ -4237,12 +4207,14 @@ private fun CalendarScreen(store: PopStore) {
                     }
                 }
 
-                is CalendarRow.DayHeader -> Text(
-                    dayHeaderLabel(row.date, today),
-                    color = if (row.date == today) PopBlue else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+                is CalendarRow.DayHeader -> Column {
+                    CalendarSelectedDayTitle(row.date, today, selectedDayTasks.size)
+                    if (selectedDayTasks.isEmpty()) {
+                        Text("Nenhuma tarefa para este dia.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp, modifier = Modifier.padding(vertical = 18.dp))
+                    }
+                }
 
                 is CalendarRow.Section -> Text(
                     row.label,
@@ -4328,6 +4300,16 @@ private fun CalendarScreen(store: PopStore) {
  * inventar uma regra de permissao no aplicativo que possa divergir da do servidor. O painel web
  * chegou a mesma decisao.
  */
+@Composable
+private fun CalendarSelectedDayTitle(date: LocalDate, today: LocalDate, taskCount: Int) {
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (date == today) "Tarefas de hoje" else dayHeaderLabel(date, today),
+            fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(if (taskCount == 1) "1 tarefa" else "$taskCount tarefas",
+            color = PopBlue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    }
+}
+
 @Composable
 private fun CalendarFilterBar(
     sectors: List<CompanySector>,
@@ -4625,8 +4607,6 @@ private fun CalendarMonthGrid(
     selectedDate: LocalDate,
     tasksByDate: Map<LocalDate, List<PopTask>>,
     onSelect: (LocalDate) -> Unit,
-    onPreviousMonth: () -> Unit,
-    onNextMonth: () -> Unit,
 ) {
     val cells = remember(year, month) {
         val offset = isoDayNumber(LocalDate(year, month, 1)) - 1
@@ -4639,18 +4619,7 @@ private fun CalendarMonthGrid(
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onPreviousMonth) { Icon(Icons.Rounded.ChevronLeft, "Mês anterior") }
-            Text(
-                monthTitle(year, month),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onNextMonth) { Icon(Icons.Rounded.ChevronRight, "Próximo mês") }
-        }
         Row(Modifier.fillMaxWidth()) {
             weekdayLabels.forEach { label ->
                 Text(
@@ -4663,8 +4632,9 @@ private fun CalendarMonthGrid(
                 )
             }
         }
+        Spacer(Modifier.height(8.dp))
         cells.chunked(7).forEach { week ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth()) {
                 week.forEach { day ->
                     Box(Modifier.weight(1f).height(ALTURA_CELULA_DIA), contentAlignment = Alignment.Center) {
                         if (day == null) {

@@ -4241,15 +4241,11 @@ private fun CalendarScreen(store: PopStore) {
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
                 ) {
-                    TaskRow(
-                        task = row.task,
-                        horario = row.horario,
-                        mostrarAcoes = row.comAcoes,
-                        moveTargets = moveTargets,
+                    CalendarAndroidTaskRow(
+                        task = row.task, horario = row.horario.orEmpty(),
+                        showToggle = row.comAcoes && !ehProjecao(row.task),
                         onOpen = { selectedTask = row.task },
                         onToggle = { store.toggleTask(row.task.id) },
-                        onMove = { store.moveTask(row.task.id, it) },
-                        onDelete = { pendingDeleteTask = row.task },
                     )
                 }
             }
@@ -4300,6 +4296,72 @@ private fun CalendarScreen(store: PopStore) {
  * inventar uma regra de permissao no aplicativo que possa divergir da do servidor. O painel web
  * chegou a mesma decisao.
  */
+@Composable
+private fun CalendarAndroidTaskRow(
+    task: PopTask,
+    horario: String,
+    showToggle: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().clickable(enabled = !ehProjecao(task), onClick = onOpen)
+        .padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (horario.isNotBlank()) {
+            Text(horario, color = if (task.completed) muted else MaterialTheme.colorScheme.onSurface,
+                fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.width(52.dp))
+            Box(Modifier.width(2.dp).height(38.dp).background(priorityColor(task.priority)))
+            Spacer(Modifier.width(10.dp))
+        }
+        Box(Modifier.size(38.dp).clip(CircleShape).clickable(
+            enabled = showToggle && task.canComplete && !task.canceled &&
+                (!task.awaitingReview || task.isReviewer), onClick = onToggle),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(22.dp)
+                .border(2.dp, if (task.completed) PopBlue else muted, CircleShape)
+                .background(if (task.completed) PopBlue else Color.Transparent, CircleShape),
+                contentAlignment = Alignment.Center) {
+                if (task.completed) Icon(Icons.Rounded.Check, "Reabrir", tint = Color.White,
+                    modifier = Modifier.size(15.dp))
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(task.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (task.recurrence != RecurrenceKind.None) {
+                    Icon(Icons.Rounded.Repeat, "Recorrente", tint = muted, modifier = Modifier.size(13.dp))
+                }
+                if (task.description.isNotBlank()) {
+                    Icon(Icons.Rounded.Description, "Possui anotação", tint = muted,
+                        modifier = Modifier.size(13.dp))
+                }
+                if (task.attachmentName.isNotBlank() || task.panelAttachments.isNotEmpty()) {
+                    Icon(Icons.Rounded.AttachFile, "Possui anexo", tint = muted,
+                        modifier = Modifier.size(13.dp))
+                }
+                Text(rotuloDePrazo(task), color = muted, fontSize = 11.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (task.awaitingReview) Text(" · Aguardando revisão", color = PopPurple,
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                else if (task.completed) Text(" · Concluída", color = PopBlue,
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        if (task.priority == Priority.Urgent) {
+            Surface(color = priorityColor(task.priority), contentColor = Color.White,
+                shape = CircleShape) {
+                Text("URGENTE", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+            }
+        } else {
+            Text(task.priority.label, color = priorityColor(task.priority), fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp))
+        }
+    }
+}
+
 @Composable
 private fun CalendarSelectedDayTitle(date: LocalDate, today: LocalDate, taskCount: Int) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {

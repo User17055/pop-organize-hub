@@ -1050,13 +1050,24 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
             if (local.serverId.isNullOrBlank()) local.toApiTask().takeIf { canCreate }
             else bases[local.serverId]?.let { taskWire.mutation(it, local.toApiTask()) }
         }
+        // A lista local segue a ordem da ultima resposta do servidor; se o usuario arrastou uma
+        // tarefa, a ordem local difere dela e vai junto, senao a proxima leitura desfaz o arrasto.
+        val ordemBase = state.lastRemoteTasks[workspaceId]?.mapNotNull { it.serverId?.takeIf(String::isNotBlank) }
+        val ordemLocal = snapshot.mapNotNull { it.serverId?.takeIf(String::isNotBlank) }
+        val ordemMudou = ordemBase != null && run {
+            val local = ordemLocal.toSet()
+            val remota = ordemBase.toSet()
+            ordemLocal.filter { it in remota } != ordemBase.filter { it in local }
+        }
         var uploadError: String? = null
         var submitted = false
         try {
-            if (changed.isNotEmpty() || deletions.isNotEmpty()) {
+            if (changed.isNotEmpty() || deletions.isNotEmpty() || ordemMudou) {
                 val payload = ApiTasksPayload(changed,
                     baseTasks = base.orEmpty().filter { it.serverId in deletions || changed.any { item -> item.serverId == it.serverId } },
-                    deletedServerIds = deletions)
+                    deletedServerIds = deletions,
+                    taskOrder = ordemLocal.takeIf { ordemMudou },
+                    baseTaskOrder = ordemBase.takeIf { ordemMudou })
                 val response = platform.apiRequest(path = "tasks", method = "PUT", body = json.encodeToString(payload), token = token, workspaceId = workspaceId)
                 if (state.apiToken != token) return@withLock
                 if (response.successful && runCatching { json.parseToJsonElement(response.body).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true }.getOrDefault(false)) {
@@ -1166,7 +1177,7 @@ class PopStore(private val platform: PopPlatformServices, private val scope: Cor
     private fun cargaAceitavel(tasks: List<PopTask>): List<PopTask> =
         tasks.filterNot { it.completed && tarefaFutura(it) && !it.canCompleteAnytime }
 
-    private fun persist() = platform.saveState(json.encodeToString(state))
+    private fun persist() = platform.saveState(json.encodeToString(state.semAnexoEmDisco()))
 
     suspend fun pickAttachment(): PickedAttachment? = platform.pickAttachment()
 
@@ -1573,7 +1584,48 @@ internal fun greetingForCurrentTime(): String = when (
     else -> "Boa noite"
 }
 
-internal fun newId(prefix: String): String = "$prefix-${Clock.System.now().toEpochMilliseconds()}-${Random.nextInt(1000, 9999)}"
+/**
+ * O estado que vai para o disco, sem o arquivo dos anexos.
+ *
+ * O `attachmentData` e o arquivo inteiro em base64 (ate ~27 MB) e chega em toda leitura de
+ * tarefas, inclusive os anexados por colegas no Android. Gravado no `NSUserDefaults`, ele
+ * aparecia ate quatro vezes (tarefa, base, ultima resposta e conta offline) e era regravado a
+ * cada acao. Fica so na memoria: a proxima leitura devolve o arquivo.
+ *
+ * Tirar da base e da tarefa ao mesmo tempo mantem o "nao mudou" que protege o anexo no
+ * servidor: base e local voltam ambos vazios e a fusao do servidor fica com o dele. So o
+ * anexo escolhido aqui e ainda nao enviado continua no disco, senao ele se perderia.
+ */
+internal fun PopState.semAnexoEmDisco(): PopState = copy(
+    tasks = tasks.semAnexoJaNoServidor(taskSyncBaselines),
+    taskSyncBaselines = taskSyncBaselines.semArquivo(),
+    lastRemoteTasks = lastRemoteTasks.semArquivo(),
+    syncRecoveryTasks = syncRecoveryTasks.semAnexoJaNoServidor(taskSyncBaselines),
+    offlineAccounts = offlineAccounts.mapValues { (_, conta) ->
+        conta.copy(
+            tasks = conta.tasks.semAnexoJaNoServidor(conta.baselines),
+            baselines = conta.baselines.semArquivo(),
+            recovery = conta.recovery.semAnexoJaNoServidor(conta.baselines),
+        )
+    },
+)
+
+private fun Map<String, List<ApiTask>>.semArquivo(): Map<String, List<ApiTask>> = mapValues { (_, lista) ->
+    lista.map { if (it.attachmentData.isEmpty()) it else it.copy(attachmentData = "") }
+}
+
+private fun List<PopTask>.semAnexoJaNoServidor(bases: Map<String, List<ApiTask>>): List<PopTask> {
+    if (none { it.attachmentData.isNotEmpty() }) return this
+    val noServidor = HashMap<String, String>()
+    bases.values.forEach { lista -> lista.forEach { base -> base.serverId?.let { noServidor[it] = base.attachmentData } } }
+    return map { tarefa ->
+        val enviado = tarefa.serverId?.let { noServidor[it] }
+        if (tarefa.attachmentData.isNotEmpty() && enviado == tarefa.attachmentData) tarefa.copy(attachmentData = "")
+        else tarefa
+    }
+}
+
+internal fun newId(prefix: String): String ="$prefix-${Clock.System.now().toEpochMilliseconds()}-${Random.nextInt(1000, 9999)}"
 
 private fun newOrganizationMutationId(): String {
     val digits = "0123456789abcdef"

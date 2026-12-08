@@ -2548,8 +2548,15 @@ private fun TaskDetailsDialog(
                     Spacer(Modifier.height(4.dp))
                     Text("Anexo", fontWeight = FontWeight.Bold)
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                        if (!store.openAttachment(task.attachmentName, task.attachmentData, task.attachmentMimeType)) {
-                            erroAnexo = "Não foi possível abrir este anexo no iPhone."
+                        // O arquivo so existe na memoria (`semAnexoEmDisco`): ao abrir o app ele
+                        // chega com a primeira sincronizacao, por isso le a tarefa atual da loja.
+                        val atual = store.state.tasks.firstOrNull { it.id == task.id } ?: task
+                        erroAnexo = when {
+                            atual.attachmentData.isEmpty() ->
+                                "O anexo ainda está sendo baixado. Tente de novo em instantes."
+                            !store.openAttachment(atual.attachmentName, atual.attachmentData, atual.attachmentMimeType) ->
+                                "Não foi possível abrir este anexo no iPhone."
+                            else -> null
                         }
                     }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.AttachFile, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

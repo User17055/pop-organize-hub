@@ -664,4 +664,9 @@ data class ApiTasksPayload(
     val tasks: List<ApiTask>,
     val baseTasks: List<ApiTask>? = null,
     val deletedServerIds: List<String> = emptyList(),
+    // A ordem arrastada na lista (A9), em serverIds. O servidor so reordena com a ordem que o
+    // aparelho viu por ultimo junto (`baseTaskOrder`), e recusa com 409 se outro aparelho mexeu
+    // na mesma ordem nesse meio tempo. Nulos saem do JSON (`explicitNulls = false`).
+    val taskOrder: List<String>? = null,
+    val baseTaskOrder: List<String>? = null,
 )

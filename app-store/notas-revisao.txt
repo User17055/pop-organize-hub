@@ -18,7 +18,7 @@ ACCOUNT DELETION (Guideline 5.1.1(v))
 "Mais" → "Configurações" → "Excluir minha conta". Deletion is permanent. To test it, please create a separate account (Sign in with Apple or another e-mail address) instead of deleting the demo account, so the other screens keep their data. There is also a public page: https://app.poporganize.com.br/excluir-conta
 
 DATA
-No tracking, no advertising and no third-party SDKs. The app handles name, e-mail address, user ID and the content the user creates (tasks and checklists), all linked to the account and used only to provide the service, as declared in the privacy manifest and in the App Privacy answers. Reminders are local notifications scheduled on the device.
+No tracking, no advertising and no third-party SDKs. The app handles name, e-mail address, user ID and the content the user creates (tasks, checklists, attached files and an optional profile photo), all linked to the account and used only to provide the service, as declared in the privacy manifest and in the App Privacy answers. Reminders are local notifications scheduled on the device.
 
 SUPPORT
 https://app.poporganize.com.br/suporte — contato@poporganize.com
